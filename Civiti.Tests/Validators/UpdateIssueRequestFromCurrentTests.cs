@@ -48,11 +48,14 @@ public class UpdateIssueRequestFromCurrentTests
     public void EveryWritableRequestProperty_IsPopulated()
     {
         UpdateIssueRequest request = UpdateIssueRequest.FromCurrent(FullyPopulated(), Token);
+        var fresh = new UpdateIssueRequest();
 
+        // Compared with a freshly constructed request, not the CLR default: a property with an
+        // initializer (Urgency defaults to Medium) would otherwise pass without being copied.
         var unset = typeof(UpdateIssueRequest)
             .GetProperties(BindingFlags.Public | BindingFlags.Instance)
             .Where(p => p.CanWrite)
-            .Where(p => IsUnset(p.GetValue(request), p.PropertyType))
+            .Where(p => IsUnset(p.GetValue(request)) || SameAs(p.GetValue(request), p.GetValue(fresh)))
             .Select(p => p.Name)
             .ToList();
 
@@ -98,11 +101,58 @@ public class UpdateIssueRequestFromCurrentTests
         request.ExpectedUpdatedAt.Should().NotBe(current.UpdatedAt);
     }
 
-    private static bool IsUnset(object? value, Type type) => value switch
+    [Fact]
+    public void HasSameContentAs_NoticesAChangeToAnySingleContentField()
+    {
+        // Reflective for the same reason as the parity check above: a content field the comparison
+        // forgot would make update_issue refuse an edit that changed only that field.
+        IssueDetailResponse current = FullyPopulated();
+        UpdateIssueRequest baseline = UpdateIssueRequest.FromCurrent(current, Token);
+        UpdateIssueRequest.FromCurrent(current, Token).HasSameContentAs(baseline).Should().BeTrue();
+
+        foreach (PropertyInfo property in typeof(IssueContentRequest).GetProperties(BindingFlags.Public | BindingFlags.Instance).Where(p => p.CanWrite))
+        {
+            UpdateIssueRequest changed = UpdateIssueRequest.FromCurrent(current, Token);
+            property.SetValue(changed, Different(property.GetValue(changed), property.PropertyType));
+
+            changed.HasSameContentAs(baseline).Should().BeFalse($"a different {property.Name} is a change");
+        }
+    }
+
+    [Fact]
+    public void HasSameContentAs_TreatsAbsentAndEmptyOptionalValuesAlike()
+    {
+        IssueDetailResponse current = FullyPopulated();
+        UpdateIssueRequest a = UpdateIssueRequest.FromCurrent(current, Token);
+        UpdateIssueRequest b = UpdateIssueRequest.FromCurrent(current, Token);
+        a.DesiredOutcome = null;
+        b.DesiredOutcome = "";
+        a.PhotoUrls = null;
+        b.PhotoUrls = [];
+
+        a.HasSameContentAs(b).Should().BeTrue();
+    }
+
+    private static object? Different(object? value, Type type) => value switch
+    {
+        string s => s + " (schimbat)",
+        double d => d + 0.5,
+        IssueCategory c => c == IssueCategory.Other ? IssueCategory.Safety : IssueCategory.Other,
+        UrgencyLevel u => u == UrgencyLevel.Low ? UrgencyLevel.Urgent : UrgencyLevel.Low,
+        List<string> list => list.Append("https://cdn.test/extra.jpg").ToList(),
+        List<IssueAuthorityInput> list => list.Append(new IssueAuthorityInput { CustomName = "Alta", CustomEmail = "alta@test.ro" }).ToList(),
+        null when type == typeof(string) => "nou",
+        _ => throw new InvalidOperationException($"No 'different' value for {type.Name}; add one.")
+    };
+
+    private static bool IsUnset(object? value) => value switch
     {
         null => true,
         string s => s.Length == 0,
         System.Collections.ICollection c => c.Count == 0,
-        _ => type.IsValueType && value.Equals(Activator.CreateInstance(type))
+        _ => false
     };
+
+    private static bool SameAs(object? value, object? freshValue) =>
+        value is not null && value is not System.Collections.ICollection && value.Equals(freshValue);
 }

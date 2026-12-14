@@ -82,6 +82,7 @@ public sealed class MyIssueWriteTools(IIssueService issues, IMcpCitizenContext c
         + "Pass expectedUpdatedAt exactly as get_issue returned it. If the issue changed since, nothing is saved and reason is edit_conflict: read it again and re-apply the change. "
         + "Location changes as a unit: pass address, district, latitude and longitude together, or none of them. "
         + "photoUrls can only reorder or remove the issue's current photos; new photos are added in the Civiti app. authorities replaces the whole list. "
+        + "A call that would change nothing is refused, because saving always sends the issue back for approval. "
         + "No email is sent to the authorities. Requires civiti.write scope.")]
     public async Task<object> UpdateIssue(
         [Description("Issue id (uuid).")] Guid issueId,
@@ -104,6 +105,18 @@ public sealed class MyIssueWriteTools(IIssueService issues, IMcpCitizenContext c
         if (!auth.Authorized)
         {
             return auth.ErrorPayload;
+        }
+
+        // Saving always sends the issue back for approval, so an edit that changes nothing would
+        // still take an Active issue off the public site. Refuse it rather than resubmit.
+        var anyFieldSupplied = new object?[]
+        {
+            title, description, category, address, district, latitude, longitude,
+            urgency, desiredOutcome, communityImpact, photoUrls, authorities
+        }.Any(v => v is not null);
+        if (!anyFieldSupplied)
+        {
+            return ToolInputValidator.InvalidInput(["Nothing to change: pass at least one field to edit."]);
         }
 
         // Changing the address without the pin (or the reverse) leaves the map and the text
@@ -157,6 +170,12 @@ public sealed class MyIssueWriteTools(IIssueService issues, IMcpCitizenContext c
         if (invalid.Count > 0)
         {
             return ToolInputValidator.InvalidInput(invalid);
+        }
+
+        if (request.HasSameContentAs(UpdateIssueRequest.FromCurrent(current, expectedUpdatedAt.UtcDateTime)))
+        {
+            return ToolInputValidator.InvalidInput(
+                ["Nothing would change: every value passed is what the issue already has. Saving anyway would send it back for approval."]);
         }
 
         UpdateIssueResult result;

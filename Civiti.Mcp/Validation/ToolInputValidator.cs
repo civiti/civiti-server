@@ -29,6 +29,13 @@ public static class ToolInputValidator
         {
             for (var i = 0; i < authorities.Count; i++)
             {
+                // The tool schema allows a null element, and the framework validator throws on one.
+                if (authorities[i] is null)
+                {
+                    errors.Add($"authorities[{i}]: an entry is required; remove it or fill it in.");
+                    continue;
+                }
+
                 errors.AddRange(Validate(authorities[i], prefix: $"authorities[{i}]"));
             }
         }

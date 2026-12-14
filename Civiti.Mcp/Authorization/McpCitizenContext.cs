@@ -1,4 +1,5 @@
 using Civiti.Application.Services;
+using Civiti.Domain.Constants;
 using Civiti.Domain.Exceptions;
 using Microsoft.Extensions.Logging;
 using OpenIddict.Abstractions;
@@ -68,7 +69,18 @@ public sealed class McpCitizenContext(
             return new CitizenAuthResult<IdentifiedCitizenContext>(null, error);
         }
 
-        var internalId = await userService.GetUserIdAsync(sub!, cancellationToken);
+        Guid? internalId;
+        try
+        {
+            internalId = await userService.GetUserIdAsync(sub!, cancellationToken);
+        }
+        catch (AccountDeletedException)
+        {
+            // A soft-deleted profile whose access token is still valid. Fail closed with the
+            // structured shape instead of letting the exception surface as a generic tool error.
+            return CitizenAuthResult<IdentifiedCitizenContext>.Rejected("account_deleted", DomainErrors.AccountDeleted);
+        }
+
         if (internalId is null)
         {
             // The token is valid but no UserProfile row matches the sub. That happens for

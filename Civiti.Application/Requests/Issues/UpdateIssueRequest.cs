@@ -95,6 +95,39 @@ public class UpdateIssueRequest : IssueContentRequest, IValidatableObject
         };
     }
 
+    /// <summary>
+    /// Whether saving this request would store exactly the content <paramref name="other"/> holds.
+    /// Ignores <see cref="Resubmit"/> and <see cref="ExpectedUpdatedAt"/>; treats an absent and an
+    /// empty optional text, photo list or authority list as the same. Photo order counts, since the
+    /// first photo is the primary.
+    /// <para>
+    /// Lets a partial-edit client refuse a call that changes nothing: saving one would still send
+    /// the issue back for approval, taking an Active issue off the public site for no reason.
+    /// </para>
+    /// </summary>
+    public bool HasSameContentAs(IssueContentRequest other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+
+        return Title == other.Title
+            && Description == other.Description
+            && Category == other.Category
+            && Address == other.Address
+            && District == other.District
+            && Latitude == other.Latitude
+            && Longitude == other.Longitude
+            && Urgency == other.Urgency
+            && string.IsNullOrEmpty(DesiredOutcome) == string.IsNullOrEmpty(other.DesiredOutcome)
+            && (string.IsNullOrEmpty(DesiredOutcome) || DesiredOutcome == other.DesiredOutcome)
+            && string.IsNullOrEmpty(CommunityImpact) == string.IsNullOrEmpty(other.CommunityImpact)
+            && (string.IsNullOrEmpty(CommunityImpact) || CommunityImpact == other.CommunityImpact)
+            && (PhotoUrls ?? []).SequenceEqual(other.PhotoUrls ?? [])
+            && (Authorities ?? []).Select(AuthorityKey).SequenceEqual((other.Authorities ?? []).Select(AuthorityKey));
+    }
+
+    private static (Guid?, string?, string?) AuthorityKey(IssueAuthorityInput? input) =>
+        (input?.AuthorityId, input?.CustomName, input?.CustomEmail);
+
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
         if (Resubmit == false)

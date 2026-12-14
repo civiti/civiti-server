@@ -1,13 +1,16 @@
+using System.Data.Common;
 using System.Threading.Channels;
 using Civiti.Application.Email.Models;
 using Civiti.Application.Notifications;
 using Civiti.Application.Push.Models;
 using Civiti.Domain.Entities;
+using Civiti.Infrastructure.Configuration;
 using Civiti.Infrastructure.Data;
 using Civiti.Infrastructure.Services.NotificationOutbox;
 using Civiti.Tests.Helpers;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -49,6 +52,7 @@ public class NotificationOutboxTests : IDisposable
         return await ctx.NotificationOutboxMessages.AsNoTracking().FirstOrDefaultAsync(m => m.Id == id);
     }
 
+    /// <summary>Bounded in Wait mode, as Civiti.Api creates all three, so TryWrite reports a full channel.</summary>
     private sealed class Channels(int capacity = 10)
     {
         public Channel<EmailNotification> Email { get; } = Channel.CreateBounded<EmailNotification>(
@@ -59,9 +63,10 @@ public class NotificationOutboxTests : IDisposable
             new BoundedChannelOptions(capacity) { FullMode = BoundedChannelFullMode.Wait });
     }
 
-    private NotificationOutboxDispatcher Dispatcher(Channels channels, CivitiDbContext? context = null) => new(
+    private NotificationOutboxDispatcher Dispatcher(Channels channels, CivitiDbContext? context = null, bool adminNotifyEnabled = true) => new(
         context ?? _dbFactory.CreateContext(),
         channels.Email.Writer, channels.Push.Writer, channels.AdminNotify.Writer,
+        new AdminNotifyConfiguration { Enabled = adminNotifyEnabled },
         NullLogger<NotificationOutboxDispatcher>.Instance);
 
     // ── Payload ──
@@ -179,6 +184,53 @@ public class NotificationOutboxTests : IDisposable
     }
 
     [Fact]
+    public async Task Dispatcher_AFullPushChannel_KeepsTheRow()
+    {
+        Guid id = await SeedRowAsync(NotificationOutboxKind.Push, NotificationOutboxPayload.Serialize(Push()));
+        var channels = new Channels(capacity: 1);
+        channels.Push.Writer.TryWrite(Push()).Should().BeTrue(); // now full
+
+        (await Dispatcher(channels).DispatchPendingAsync(Now, CancellationToken.None)).Should().Be(0);
+
+        (await FindAsync(id))!.Attempts.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Dispatcher_WithAdminNotificationsOff_DropsThoseRowsUnsent()
+    {
+        // Civiti.Api registers no admin-notify consumer when the switch is off; handing the row to
+        // that channel would fill it. Dropping it matches what Civiti.Api does with its own.
+        Guid admin = await SeedRowAsync(NotificationOutboxKind.AdminNotify, NotificationOutboxPayload.Serialize(AdminNotify()));
+        Guid email = await SeedRowAsync(NotificationOutboxKind.Email, NotificationOutboxPayload.Serialize(Email()));
+        var channels = new Channels();
+
+        var delivered = await Dispatcher(channels, adminNotifyEnabled: false).DispatchPendingAsync(Now, CancellationToken.None);
+
+        delivered.Should().Be(1);
+        channels.AdminNotify.Reader.Count.Should().Be(0);
+        channels.Email.Reader.Count.Should().Be(1);
+        (await FindAsync(admin)).Should().BeNull();
+        (await FindAsync(email)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Dispatcher_LosesTheClaimToAnotherDispatcher_BetweenReadingAndClaiming()
+    {
+        // The other dispatcher claims the row after this one listed it but before its own claim
+        // runs: the conditional update must then match nothing, and the message must not be sent.
+        Guid id = await SeedRowAsync(NotificationOutboxKind.Email, NotificationOutboxPayload.Serialize(Email()));
+        var rival = new RivalClaimInterceptor("UPDATE \"NotificationOutboxMessages\" SET \"LockedUntil\" = \'2099-01-01 00:00:00\'");
+        var channels = new Channels();
+
+        var delivered = await Dispatcher(channels, _dbFactory.CreateContext(rival)).DispatchPendingAsync(Now, CancellationToken.None);
+
+        rival.RowsChanged.Should().Be(1, "the test means nothing unless the rival really claimed the row");
+        delivered.Should().Be(0);
+        channels.Email.Reader.Count.Should().Be(0);
+        (await FindAsync(id)).Should().NotBeNull();
+    }
+
+    [Fact]
     public async Task Dispatcher_SkipsARowAnotherDispatcherHasClaimed()
     {
         Guid id = await SeedRowAsync(NotificationOutboxKind.Email, NotificationOutboxPayload.Serialize(Email()),
@@ -224,5 +276,27 @@ public class NotificationOutboxTests : IDisposable
         channels.Email.Reader.Count.Should().Be(0);
         (await FindAsync(recent)).Should().NotBeNull();
         (await FindAsync(old)).Should().BeNull();
+    }
+
+    /// <summary>Runs a rival claim immediately before the dispatcher's own claim on the outbox.</summary>
+    private sealed class RivalClaimInterceptor(string rivalSql) : DbCommandInterceptor
+    {
+        public int? RowsChanged { get; private set; }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (RowsChanged is null && command.CommandText.Contains("UPDATE \"NotificationOutboxMessages\"")
+                && command.CommandText.Contains("\"LockedUntil\""))
+            {
+                using DbCommand rival = command.Connection!.CreateCommand();
+                rival.Transaction = command.Transaction;
+                rival.CommandText = rivalSql;
+                RowsChanged = rival.ExecuteNonQuery();
+            }
+
+            return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
+        }
     }
 }

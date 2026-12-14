@@ -117,6 +117,7 @@ The tool composes the body with Claude and falls back to a fixed template if Cla
 - Editing an `Active` issue takes it off the public site until an admin approves it again. Votes and the petition count are kept. The tool description tells the agent to show the change and get the user's confirmation first.
 - Location changes as a unit: `address`, `district`, `latitude` and `longitude` together, or none of them.
 - `photoUrls` can only reorder or remove the issue's current photos. There is no upload path over MCP and images aren't moderated, so a new URL is rejected.
+- A call that would change nothing, because it passes no field or only the values the issue already has, is refused with `invalid_input`. Saving it would still send the issue back for approval and take an `Active` issue off the site.
 - No email goes to the authorities. The edit does announce itself to the admins, through the notification outbox described in the [technical reference](../README.md#operations).
 
 **`update_issue_status`** wraps `UpdateIssueStatusAsync` with `isAdmin` fixed to `false`. It allows `Cancelled` from any non-terminal status, `Resolved` from `Active`, and `Active` from `Resolved`. `Cancelled` is terminal. It takes no resolution photos; those are added in the app.
@@ -139,7 +140,7 @@ Tools report expected failures as a normal result with `{ok: false, reason, mess
 | `not_owner` | `update_issue` or `update_issue_status` on someone else's issue. |
 | `not_editable` | `update_issue` on an issue whose status doesn't allow edits (`Resolved` or `Cancelled`). |
 | `edit_conflict` | `update_issue`: the issue changed since the caller read it. Nothing was saved; read it again and re-apply. |
-| `account_deleted` | The caller's account is deleted. |
+| `account_deleted` | The caller's account is deleted. Returned by every tool that resolves the caller's profile, which previously surfaced it as a generic tool error. |
 | `status_conflict` | `update_issue_status`: the status changed while the request was running. |
 | `invalid_transition` | `update_issue_status`: the change isn't allowed from the current status. `message` says why. |
 | `rate_limited` | `generate_petition_body` hit the per-user limit. |

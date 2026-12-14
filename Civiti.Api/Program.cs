@@ -499,9 +499,12 @@ if (!string.IsNullOrWhiteSpace(expoPushConfig.AccessToken))
 else
     Log.Warning("Expo push access token not configured — operating in unauthenticated mode (low-volume only).");
 
-// Push notification channel (bounded, drop-write if full)
+// Push notification channel (bounded). Wait mode for the same reason as the email channel:
+// nothing calls WriteAsync, so it never blocks, and TryWrite then returns false on overflow
+// instead of reporting success and dropping the message. The outbox dispatcher relies on that to
+// keep a row it could not hand over.
 Channel<PushNotificationMessage> pushChannel = Channel.CreateBounded<PushNotificationMessage>(
-    new BoundedChannelOptions(expoPushConfig.ChannelCapacity) { FullMode = BoundedChannelFullMode.DropWrite });
+    new BoundedChannelOptions(expoPushConfig.ChannelCapacity) { FullMode = BoundedChannelFullMode.Wait });
 builder.Services.AddSingleton(pushChannel.Reader);
 builder.Services.AddSingleton(pushChannel.Writer);
 

@@ -17,9 +17,11 @@ namespace Civiti.Infrastructure.Services.NotificationOutbox;
 /// <see cref="NotificationOutboxDispatcherService"/> in Civiti.Api hands to its own senders.
 /// <para>
 /// Without this the producers' writes went into channels with no reader, so every notification
-/// raised through Civiti.Mcp was dropped silently. What is left is a small window: a message is
-/// lost if the process stops between the channel write and the insert, or if the database stays
-/// unreachable for every retry below. Both are logged.
+/// raised through Civiti.Mcp was dropped silently. What is left: a message is lost if the process
+/// stops between the channel write and the insert, and one whose insert keeps failing for the
+/// whole retry schedule (about five minutes) is dropped with an error log. The schedule outlasts
+/// the window in which this host can run before Civiti.Api has created the table on a deploy.
+/// While a message is being retried, later ones wait in the channel.
 /// </para>
 /// </summary>
 public sealed class NotificationOutboxRelay(
@@ -29,7 +31,12 @@ public sealed class NotificationOutboxRelay(
     IServiceScopeFactory scopeFactory,
     ILogger<NotificationOutboxRelay> logger) : BackgroundService
 {
-    private static readonly TimeSpan[] RetryDelays = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15)];
+    private static readonly TimeSpan[] RetryDelays =
+    [
+        TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10),
+        TimeSpan.FromSeconds(15), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(60),
+        TimeSpan.FromSeconds(60), TimeSpan.FromSeconds(60)
+    ];
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
         Task.WhenAll(

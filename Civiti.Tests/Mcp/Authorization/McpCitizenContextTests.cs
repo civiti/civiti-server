@@ -40,6 +40,18 @@ public class McpCitizenContextTests
     }
 
     [Fact]
+    public async Task ResolveCitizenWriteAsync_DeletedAccount_RejectsAccountDeleted()
+    {
+        _userService.Setup(u => u.GetUserIdAsync("abc", It.IsAny<CancellationToken>())).ThrowsAsync(new AccountDeletedException());
+        var sut = CreateSut(AuthenticatedPrincipal(sub: "abc", scope: "civiti.write"));
+
+        var result = await sut.ResolveCitizenWriteAsync();
+
+        result.Authorized.Should().BeFalse();
+        ReasonOf(result).Should().Be("account_deleted");
+    }
+
+    [Fact]
     public async Task RequireCitizenReadAsync_AuthenticatedNoScope_RejectsMissingScope()
     {
         var sut = CreateSut(AuthenticatedPrincipal(sub: "abc-123"));

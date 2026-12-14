@@ -4,6 +4,7 @@ using Civiti.Application.Notifications;
 using Civiti.Application.Push.Models;
 using Civiti.Domain.Entities;
 using Civiti.Domain.Time;
+using Civiti.Infrastructure.Configuration;
 using Civiti.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -21,12 +22,23 @@ namespace Civiti.Infrastructure.Services.NotificationOutbox;
 /// fails is released with a back-off and retried; after <see cref="MaxAttempts"/> it is left in
 /// place with its error, and deleted once it is older than <see cref="DeadRowRetention"/>.
 /// </para>
+/// <para>
+/// Admin announcements follow this host's own switch: when <see cref="AdminNotifyConfiguration.Enabled"/>
+/// is off, no consumer reads the admin-notify channel, so such rows are deleted unsent, the same
+/// outcome as an announcement this host raises itself while the switch is off.
+/// </para>
+/// <para>
+/// Once a channel has accepted a message, the row's bookkeeping runs to completion even if the
+/// host is shutting down: a delete cut short would leave the row to be sent a second time after
+/// its claim expires.
+/// </para>
 /// </summary>
 public sealed class NotificationOutboxDispatcher(
     CivitiDbContext context,
     ChannelWriter<EmailNotification> emailWriter,
     ChannelWriter<PushNotificationMessage> pushWriter,
     ChannelWriter<AdminNotifyRequest> adminNotifyWriter,
+    AdminNotifyConfiguration adminNotifyConfiguration,
     ILogger<NotificationOutboxDispatcher> logger)
 {
     public const int MaxAttempts = 5;
@@ -85,6 +97,13 @@ public sealed class NotificationOutboxDispatcher(
             return false;
         }
 
+        if (row.Kind == NotificationOutboxKind.AdminNotify && !adminNotifyConfiguration.Enabled)
+        {
+            logger.LogDebug("Admin notifications are disabled here; dropping outbox row {Id} unsent", row.Id);
+            await DeleteAsync(id);
+            return false;
+        }
+
         string? error;
         try
         {
@@ -94,15 +113,13 @@ public sealed class NotificationOutboxDispatcher(
         {
             // A payload this host cannot read will never become readable: stop retrying it.
             logger.LogError(ex, "Outbox row {Id} ({Kind}) has an unreadable payload; giving up on it", row.Id, row.Kind);
-            await MarkFailedAsync(id, MaxAttempts, ex.Message, nowUtc, cancellationToken);
+            await MarkFailedAsync(id, MaxAttempts, ex.Message, nowUtc);
             return false;
         }
 
         if (error is null)
         {
-            await context.NotificationOutboxMessages
-                .Where(m => m.Id == id)
-                .ExecuteDeleteAsync(cancellationToken);
+            await DeleteAsync(id);
             return true;
         }
 
@@ -113,9 +130,15 @@ public sealed class NotificationOutboxDispatcher(
                 row.Id, row.Kind, attempts, error);
         }
 
-        await MarkFailedAsync(id, attempts, error, nowUtc + RetryBackoff, cancellationToken);
+        await MarkFailedAsync(id, attempts, error, nowUtc + RetryBackoff);
         return false;
     }
+
+    // From here on the outcome is decided, so the writes that record it are not cancellable.
+    private Task<int> DeleteAsync(Guid id) =>
+        context.NotificationOutboxMessages
+            .Where(m => m.Id == id)
+            .ExecuteDeleteAsync(CancellationToken.None);
 
     private bool WriteToChannel(NotificationOutboxMessage row) => row.Kind switch
     {
@@ -125,7 +148,7 @@ public sealed class NotificationOutboxDispatcher(
         _ => throw new InvalidOperationException($"Unknown outbox kind {row.Kind}.")
     };
 
-    private Task<int> MarkFailedAsync(Guid id, int attempts, string error, DateTime lockedUntil, CancellationToken cancellationToken)
+    private Task<int> MarkFailedAsync(Guid id, int attempts, string error, DateTime lockedUntil)
     {
         var truncated = error.Length > 1000 ? error[..1000] : error;
         return context.NotificationOutboxMessages
@@ -133,7 +156,7 @@ public sealed class NotificationOutboxDispatcher(
             .ExecuteUpdateAsync(s => s
                 .SetProperty(m => m.Attempts, attempts)
                 .SetProperty(m => m.LastError, truncated)
-                .SetProperty(m => m.LockedUntil, lockedUntil), cancellationToken);
+                .SetProperty(m => m.LockedUntil, lockedUntil), CancellationToken.None);
     }
 }
 

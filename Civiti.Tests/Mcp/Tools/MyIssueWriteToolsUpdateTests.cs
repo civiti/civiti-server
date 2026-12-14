@@ -246,6 +246,46 @@ public class MyIssueWriteToolsUpdateTests : IDisposable
     }
 
     [Fact]
+    public async Task UpdateIssue_WithNoFieldToChange_IsRefused_AndTheIssueStaysPublic()
+    {
+        var seeded = await SeedAsync(IssueStatus.Active);
+        ActAs(seeded.Owner);
+
+        var result = await Tools().UpdateIssue(seeded.Issue.Id, Token(seeded.Issue));
+
+        Reason(result).Should().Be("invalid_input");
+        (await ReloadAsync(seeded.Issue.Id)).Status.Should().Be(IssueStatus.Active);
+    }
+
+    [Fact]
+    public async Task UpdateIssue_PassingOnlyTheValuesItAlreadyHas_IsRefused_AndTheIssueStaysPublic()
+    {
+        var seeded = await SeedAsync(IssueStatus.Active);
+        ActAs(seeded.Owner);
+
+        var result = await Tools().UpdateIssue(seeded.Issue.Id, Token(seeded.Issue),
+            title: seeded.Issue.Title, photoUrls: [PhotoA, PhotoB, PhotoC], urgency: UrgencyLevel.High);
+
+        Reason(result).Should().Be("invalid_input");
+        Json(result).GetProperty("message").GetString().Should().Contain("Nothing would change");
+        (await ReloadAsync(seeded.Issue.Id)).Status.Should().Be(IssueStatus.Active);
+    }
+
+    [Fact]
+    public async Task UpdateIssue_ANullAuthorityEntry_IsInvalidInput_NotAnException()
+    {
+        var service = new Mock<IIssueService>();
+        service.Setup(s => s.GetIssueByIdAsync(It.IsAny<Guid>(), It.IsAny<Guid?>())).ReturnsAsync(Detail());
+        ActAs(TestDataBuilder.CreateUser());
+
+        var result = await Tools(service.Object).UpdateIssue(Guid.NewGuid(), DateTimeOffset.UtcNow,
+            authorities: [new IssueAuthorityInput { CustomName = "Primăria", CustomEmail = "p@test.ro" }, null!]);
+
+        Reason(result).Should().Be("invalid_input");
+        Json(result).GetProperty("message").GetString().Should().Contain("authorities[1]");
+    }
+
+    [Fact]
     public async Task UpdateIssue_ARepeatedPhotoUrl_IsRejected()
     {
         var seeded = await SeedAsync();
