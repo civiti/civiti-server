@@ -5,6 +5,7 @@ using Civiti.Application.Push.Models;
 using Civiti.Domain.Entities;
 using Civiti.Domain.Time;
 using Civiti.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -54,7 +55,7 @@ public sealed class NotificationOutboxRelay(
         {
             await foreach (T message in reader.ReadAllAsync(stoppingToken))
             {
-                await PersistWithRetryAsync(kind, serialize(message), stoppingToken);
+                await PersistWithRetryAsync(NotificationOutboxPayload.CreateRow(kind, serialize(message), UtcTimestamp.Now()), stoppingToken);
             }
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -63,13 +64,21 @@ public sealed class NotificationOutboxRelay(
         }
     }
 
-    private async Task PersistWithRetryAsync(NotificationOutboxKind kind, string payload, CancellationToken stoppingToken)
+    /// <summary>
+    /// The row, and so its id, is built once per message. A retry after a failed attempt first
+    /// checks whether that id is already stored: an insert can succeed and still report failure
+    /// when the connection drops before the acknowledgement, and inserting again would send the
+    /// notification twice. (The dispatcher keeps delivered rows for a day, so the check still
+    /// finds a row that was delivered in the meantime.)
+    /// </summary>
+    private async Task PersistWithRetryAsync(NotificationOutboxMessage row, CancellationToken stoppingToken)
     {
+        NotificationOutboxKind kind = row.Kind;
         for (var attempt = 0; ; attempt++)
         {
             try
             {
-                await AppendAsync(kind, payload, stoppingToken);
+                await AppendOnceAsync(row, stoppingToken);
                 return;
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -91,13 +100,27 @@ public sealed class NotificationOutboxRelay(
         }
     }
 
-    /// <summary>Inserts one row in its own scope. Public for tests.</summary>
-    public async Task AppendAsync(NotificationOutboxKind kind, string payload, CancellationToken cancellationToken)
+    /// <summary>
+    /// Inserts the row in its own scope unless a row with its id is already stored. Returns
+    /// whether it inserted. Public for tests.
+    /// </summary>
+    public async Task<bool> AppendOnceAsync(NotificationOutboxMessage row, CancellationToken cancellationToken)
     {
         await using AsyncServiceScope scope = scopeFactory.CreateAsyncScope();
         var context = scope.ServiceProvider.GetRequiredService<CivitiDbContext>();
-        context.NotificationOutboxMessages.Add(
-            NotificationOutboxPayload.CreateRow(kind, payload, UtcTimestamp.Now()));
+        if (await context.NotificationOutboxMessages.AnyAsync(m => m.Id == row.Id, cancellationToken))
+        {
+            return false;
+        }
+
+        context.NotificationOutboxMessages.Add(new NotificationOutboxMessage
+        {
+            Id = row.Id,
+            Kind = row.Kind,
+            Payload = row.Payload,
+            CreatedAt = row.CreatedAt
+        });
         await context.SaveChangesAsync(cancellationToken);
+        return true;
     }
 }

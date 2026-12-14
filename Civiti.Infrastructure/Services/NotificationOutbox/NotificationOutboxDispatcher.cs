@@ -15,22 +15,30 @@ namespace Civiti.Infrastructure.Services.NotificationOutbox;
 
 /// <summary>
 /// One pass over the outbox: claim each eligible row, write its message into this host's own
-/// channel, and delete the row once the channel has accepted it.
+/// channel, and mark the row delivered once the channel has accepted it.
 /// <para>
-/// The claim is a conditional update, so two dispatchers (two Civiti.Api replicas, or a pass that
-/// overlaps a slow previous one) never hand the same row over twice. A row whose channel write
-/// fails is released with a back-off and retried; after <see cref="MaxAttempts"/> it is left in
-/// place with its error, and deleted once it is older than <see cref="DeadRowRetention"/>.
+/// A claim is a conditional update that sets a lease (<see cref="ClaimDuration"/> from the moment
+/// of that claim, not from the start of the pass) and a fresh claim token. Every later read and
+/// write of the row requires that token, so a dispatcher whose lease ran out and was taken over
+/// can neither send the message nor overwrite the new owner's state. Two dispatchers (two
+/// Civiti.Api replicas, or a pass overlapping a slow previous one) therefore never hand the same
+/// row over twice.
+/// </para>
+/// <para>
+/// A delivered row is kept for <see cref="DeliveredRowRetention"/> rather than deleted at once:
+/// the relay checks for its own row before retrying an insert whose acknowledgement it lost, and
+/// that check only works while the row still exists. A row whose channel write fails is released
+/// with a back-off and retried; after <see cref="MaxAttempts"/> it is left with its error and
+/// deleted once older than <see cref="DeadRowRetention"/>.
 /// </para>
 /// <para>
 /// Admin announcements follow this host's own switch: when <see cref="AdminNotifyConfiguration.Enabled"/>
-/// is off, no consumer reads the admin-notify channel, so such rows are deleted unsent, the same
-/// outcome as an announcement this host raises itself while the switch is off.
+/// is off, no consumer reads the admin-notify channel, so such rows are marked delivered unsent, the
+/// same outcome as an announcement this host raises itself while the switch is off.
 /// </para>
 /// <para>
 /// Once a channel has accepted a message, the row's bookkeeping runs to completion even if the
-/// host is shutting down: a delete cut short would leave the row to be sent a second time after
-/// its claim expires.
+/// host is shutting down: a write cut short would leave the row to be sent again after its lease.
 /// </para>
 /// </summary>
 public sealed class NotificationOutboxDispatcher(
@@ -45,14 +53,22 @@ public sealed class NotificationOutboxDispatcher(
     public const int BatchSize = 100;
     public static readonly TimeSpan ClaimDuration = TimeSpan.FromMinutes(2);
     public static readonly TimeSpan RetryBackoff = TimeSpan.FromSeconds(30);
+    public static readonly TimeSpan DeliveredRowRetention = TimeSpan.FromDays(1);
     public static readonly TimeSpan DeadRowRetention = TimeSpan.FromDays(7);
 
-    /// <summary>Returns how many rows were handed over.</summary>
+    /// <summary>
+    /// Returns how many rows were handed over. <paramref name="nowUtc"/> is the start of the pass;
+    /// each claim adds the time the pass has taken so far.
+    /// </summary>
     public async Task<int> DispatchPendingAsync(DateTime nowUtc, CancellationToken cancellationToken)
     {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
         List<Guid> candidates = await context.NotificationOutboxMessages
             .AsNoTracking()
-            .Where(m => m.Attempts < MaxAttempts && (m.LockedUntil == null || m.LockedUntil < nowUtc))
+            .Where(m => m.DeliveredAt == null
+                && m.Attempts < MaxAttempts
+                && (m.LockedUntil == null || m.LockedUntil < nowUtc))
             .OrderBy(m => m.CreatedAt)
             .Select(m => m.Id)
             .Take(BatchSize)
@@ -61,36 +77,44 @@ public sealed class NotificationOutboxDispatcher(
         var delivered = 0;
         foreach (Guid id in candidates)
         {
-            if (await TryDispatchAsync(id, nowUtc, cancellationToken))
+            if (await TryDispatchAsync(id, nowUtc + clock.Elapsed, cancellationToken))
             {
                 delivered++;
             }
         }
 
+        DateTime end = nowUtc + clock.Elapsed;
         await context.NotificationOutboxMessages
-            .Where(m => m.Attempts >= MaxAttempts && m.CreatedAt < nowUtc - DeadRowRetention)
+            .Where(m => (m.DeliveredAt != null && m.DeliveredAt < end - DeliveredRowRetention)
+                || (m.Attempts >= MaxAttempts && m.CreatedAt < end - DeadRowRetention))
             .ExecuteDeleteAsync(cancellationToken);
 
         return delivered;
     }
 
-    private async Task<bool> TryDispatchAsync(Guid id, DateTime nowUtc, CancellationToken cancellationToken)
+    private async Task<bool> TryDispatchAsync(Guid id, DateTime claimTime, CancellationToken cancellationToken)
     {
-        DateTime claimedUntil = nowUtc + ClaimDuration;
+        Guid token = Guid.NewGuid();
+        DateTime claimedUntil = claimTime + ClaimDuration;
         var claimed = await context.NotificationOutboxMessages
             .Where(m => m.Id == id
+                && m.DeliveredAt == null
                 && m.Attempts < MaxAttempts
-                && (m.LockedUntil == null || m.LockedUntil < nowUtc))
-            .ExecuteUpdateAsync(s => s.SetProperty(m => m.LockedUntil, claimedUntil), cancellationToken);
+                && (m.LockedUntil == null || m.LockedUntil < claimTime))
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(m => m.LockedUntil, claimedUntil)
+                .SetProperty(m => m.ClaimToken, token), cancellationToken);
 
         if (claimed == 0)
         {
             return false;
         }
 
+        // Read under the token: if another dispatcher has since taken the row over, this finds
+        // nothing and the message is left to it.
         NotificationOutboxMessage? row = await context.NotificationOutboxMessages
             .AsNoTracking()
-            .FirstOrDefaultAsync(m => m.Id == id, cancellationToken);
+            .FirstOrDefaultAsync(m => m.Id == id && m.ClaimToken == token, cancellationToken);
 
         if (row is null)
         {
@@ -100,7 +124,7 @@ public sealed class NotificationOutboxDispatcher(
         if (row.Kind == NotificationOutboxKind.AdminNotify && !adminNotifyConfiguration.Enabled)
         {
             logger.LogDebug("Admin notifications are disabled here; dropping outbox row {Id} unsent", row.Id);
-            await DeleteAsync(id);
+            await MarkDeliveredAsync(id, token, claimTime);
             return false;
         }
 
@@ -113,13 +137,13 @@ public sealed class NotificationOutboxDispatcher(
         {
             // A payload this host cannot read will never become readable: stop retrying it.
             logger.LogError(ex, "Outbox row {Id} ({Kind}) has an unreadable payload; giving up on it", row.Id, row.Kind);
-            await MarkFailedAsync(id, MaxAttempts, ex.Message, nowUtc);
+            await MarkFailedAsync(id, token, MaxAttempts, ex.Message, claimTime);
             return false;
         }
 
         if (error is null)
         {
-            await DeleteAsync(id);
+            await MarkDeliveredAsync(id, token, claimTime);
             return true;
         }
 
@@ -130,15 +154,17 @@ public sealed class NotificationOutboxDispatcher(
                 row.Id, row.Kind, attempts, error);
         }
 
-        await MarkFailedAsync(id, attempts, error, nowUtc + RetryBackoff);
+        await MarkFailedAsync(id, token, attempts, error, claimTime + RetryBackoff);
         return false;
     }
 
     // From here on the outcome is decided, so the writes that record it are not cancellable.
-    private Task<int> DeleteAsync(Guid id) =>
+    private Task<int> MarkDeliveredAsync(Guid id, Guid token, DateTime deliveredAt) =>
         context.NotificationOutboxMessages
-            .Where(m => m.Id == id)
-            .ExecuteDeleteAsync(CancellationToken.None);
+            .Where(m => m.Id == id && m.ClaimToken == token)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(m => m.DeliveredAt, deliveredAt)
+                .SetProperty(m => m.ClaimToken, (Guid?)null), CancellationToken.None);
 
     private bool WriteToChannel(NotificationOutboxMessage row) => row.Kind switch
     {
@@ -148,15 +174,16 @@ public sealed class NotificationOutboxDispatcher(
         _ => throw new InvalidOperationException($"Unknown outbox kind {row.Kind}.")
     };
 
-    private Task<int> MarkFailedAsync(Guid id, int attempts, string error, DateTime lockedUntil)
+    private Task<int> MarkFailedAsync(Guid id, Guid token, int attempts, string error, DateTime lockedUntil)
     {
         var truncated = error.Length > 1000 ? error[..1000] : error;
         return context.NotificationOutboxMessages
-            .Where(m => m.Id == id)
+            .Where(m => m.Id == id && m.ClaimToken == token)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(m => m.Attempts, attempts)
                 .SetProperty(m => m.LastError, truncated)
-                .SetProperty(m => m.LockedUntil, lockedUntil), CancellationToken.None);
+                .SetProperty(m => m.LockedUntil, lockedUntil)
+                .SetProperty(m => m.ClaimToken, (Guid?)null), CancellationToken.None);
     }
 }
 

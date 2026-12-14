@@ -122,7 +122,7 @@ public class NotificationOutboxTests : IDisposable
     // ── Dispatcher (Civiti.Api side) ──
 
     [Fact]
-    public async Task Dispatcher_HandsEachRowToItsChannel_AndDeletesIt()
+    public async Task Dispatcher_HandsEachRowToItsChannel_AndMarksItDelivered()
     {
         var email = Email();
         var push = Push();
@@ -141,9 +141,13 @@ public class NotificationOutboxTests : IDisposable
         gotPush.Should().Be(push);
         channels.AdminNotify.Reader.TryRead(out var gotAdmin).Should().BeTrue();
         gotAdmin.Should().Be(admin);
-        (await FindAsync(emailRow)).Should().BeNull();
-        (await FindAsync(pushRow)).Should().BeNull();
-        (await FindAsync(adminRow)).Should().BeNull();
+        // Kept, marked, for a day: the relay checks for its own row before retrying an insert.
+        foreach (Guid id in new[] { emailRow, pushRow, adminRow })
+        {
+            NotificationOutboxMessage? row = await FindAsync(id);
+            row!.DeliveredAt.Should().NotBeNull();
+            row.ClaimToken.Should().BeNull();
+        }
     }
 
     [Fact]
@@ -173,14 +177,15 @@ public class NotificationOutboxTests : IDisposable
         row.Should().NotBeNull();
         row!.Attempts.Should().Be(1);
         row.LastError.Should().NotBeNullOrEmpty();
-        row.LockedUntil.Should().Be(Now + NotificationOutboxDispatcher.RetryBackoff);
+        row.LockedUntil.Should().BeCloseTo(Now + NotificationOutboxDispatcher.RetryBackoff, TimeSpan.FromSeconds(5));
+        row.ClaimToken.Should().BeNull("a released row carries no claim");
 
         // Not retried inside the back-off window, retried after it.
         channels.Email.Reader.TryRead(out _);
         (await Dispatcher(channels).DispatchPendingAsync(Now.AddSeconds(1), CancellationToken.None)).Should().Be(0);
-        (await Dispatcher(channels).DispatchPendingAsync(Now + NotificationOutboxDispatcher.RetryBackoff + TimeSpan.FromSeconds(1), CancellationToken.None))
+        (await Dispatcher(channels).DispatchPendingAsync(Now + NotificationOutboxDispatcher.RetryBackoff + TimeSpan.FromSeconds(10), CancellationToken.None))
             .Should().Be(1);
-        (await FindAsync(id)).Should().BeNull();
+        (await FindAsync(id))!.DeliveredAt.Should().NotBeNull();
     }
 
     [Fact]
@@ -209,8 +214,8 @@ public class NotificationOutboxTests : IDisposable
         delivered.Should().Be(1);
         channels.AdminNotify.Reader.Count.Should().Be(0);
         channels.Email.Reader.Count.Should().Be(1);
-        (await FindAsync(admin)).Should().BeNull();
-        (await FindAsync(email)).Should().BeNull();
+        (await FindAsync(admin))!.DeliveredAt.Should().NotBeNull("dropped by design, so never retried");
+        (await FindAsync(email))!.DeliveredAt.Should().NotBeNull();
     }
 
     [Fact]
@@ -259,6 +264,76 @@ public class NotificationOutboxTests : IDisposable
     }
 
     [Fact]
+    public async Task Dispatcher_WhoseRowWasTakenOverAfterItsClaim_NeitherSendsNorTouchesIt()
+    {
+        // This dispatcher's lease ran out and another one claimed the row with its own token.
+        // Everything after the claim requires the token, so this one must back off entirely.
+        Guid id = await SeedRowAsync(NotificationOutboxKind.Email, NotificationOutboxPayload.Serialize(Email()));
+        var takeover = new TakeoverAfterClaimInterceptor(
+            "UPDATE \"NotificationOutboxMessages\" SET \"ClaimToken\" = '00000000-0000-0000-0000-0000000000aa'");
+        var channels = new Channels();
+
+        var delivered = await Dispatcher(channels, _dbFactory.CreateContext(takeover)).DispatchPendingAsync(Now, CancellationToken.None);
+
+        takeover.RowsChanged.Should().Be(1, "the test means nothing unless the other dispatcher really took the row");
+        delivered.Should().Be(0);
+        channels.Email.Reader.Count.Should().Be(0);
+        NotificationOutboxMessage? row = await FindAsync(id);
+        row!.DeliveredAt.Should().BeNull();
+        row.Attempts.Should().Be(0, "the new owner's state is not this dispatcher's to change");
+    }
+
+    [Fact]
+    public async Task Dispatcher_LeasesEachRowFromTheMomentOfItsOwnClaim()
+    {
+        // A claim's lease starts when that row is claimed, not when the pass started, so a slow
+        // pass can't hand out leases that are already over.
+        Guid id = await SeedRowAsync(NotificationOutboxKind.Email, NotificationOutboxPayload.Serialize(Email()));
+        var channels = new Channels(capacity: 1);
+        channels.Email.Writer.TryWrite(Email()); // full, so the row is released with a back-off
+
+        await Dispatcher(channels).DispatchPendingAsync(Now, CancellationToken.None);
+
+        (await FindAsync(id))!.LockedUntil.Should().BeOnOrAfter(Now + NotificationOutboxDispatcher.RetryBackoff);
+    }
+
+    [Fact]
+    public async Task Dispatcher_DeletesDeliveredRowsAfterADay_AndKeepsRecentOnes()
+    {
+        Guid recent = await SeedRowAsync(NotificationOutboxKind.Email, NotificationOutboxPayload.Serialize(Email()),
+            row => row.DeliveredAt = Now.AddHours(-1));
+        Guid old = await SeedRowAsync(NotificationOutboxKind.Email, NotificationOutboxPayload.Serialize(Email()),
+            row => row.DeliveredAt = Now - NotificationOutboxDispatcher.DeliveredRowRetention - TimeSpan.FromHours(1));
+        var channels = new Channels();
+
+        var delivered = await Dispatcher(channels).DispatchPendingAsync(Now, CancellationToken.None);
+
+        delivered.Should().Be(0, "a delivered row is never sent again");
+        channels.Email.Reader.Count.Should().Be(0);
+        (await FindAsync(recent)).Should().NotBeNull();
+        (await FindAsync(old)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Relay_ARetryOfAnInsertThatActuallyLanded_DoesNotStoreItTwice()
+    {
+        var services = new ServiceCollection();
+        services.AddScoped(_ => _dbFactory.CreateContext());
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        var relay = new NotificationOutboxRelay(
+            Channel.CreateUnbounded<EmailNotification>().Reader, Channel.CreateUnbounded<PushNotificationMessage>().Reader,
+            Channel.CreateUnbounded<AdminNotifyRequest>().Reader,
+            provider.GetRequiredService<IServiceScopeFactory>(), NullLogger<NotificationOutboxRelay>.Instance);
+        NotificationOutboxMessage row = NotificationOutboxPayload.CreateRow(NotificationOutboxKind.Email, NotificationOutboxPayload.Serialize(Email()), Now);
+
+        (await relay.AppendOnceAsync(row, CancellationToken.None)).Should().BeTrue();
+        (await relay.AppendOnceAsync(row, CancellationToken.None)).Should().BeFalse();
+
+        using var ctx = _dbFactory.CreateContext();
+        (await ctx.NotificationOutboxMessages.CountAsync()).Should().Be(1);
+    }
+
+    [Fact]
     public async Task Dispatcher_LeavesExhaustedRowsAlone_AndDeletesThemAfterTheRetention()
     {
         Guid recent = await SeedRowAsync(NotificationOutboxKind.Email, NotificationOutboxPayload.Serialize(Email()),
@@ -297,6 +372,28 @@ public class NotificationOutboxTests : IDisposable
             }
 
             return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
+        }
+    }
+
+    /// <summary>Right after the dispatcher's claim, another dispatcher takes the row over.</summary>
+    private sealed class TakeoverAfterClaimInterceptor(string takeoverSql) : DbCommandInterceptor
+    {
+        public int? RowsChanged { get; private set; }
+
+        public override async ValueTask<int> NonQueryExecutedAsync(
+            DbCommand command, CommandExecutedEventData eventData, int result,
+            CancellationToken cancellationToken = default)
+        {
+            if (RowsChanged is null && result == 1 && command.CommandText.Contains("UPDATE \"NotificationOutboxMessages\"")
+                && command.CommandText.Contains("\"ClaimToken\""))
+            {
+                using DbCommand takeover = command.Connection!.CreateCommand();
+                takeover.Transaction = command.Transaction;
+                takeover.CommandText = takeoverSql;
+                RowsChanged = takeover.ExecuteNonQuery();
+            }
+
+            return await base.NonQueryExecutedAsync(command, eventData, result, cancellationToken);
         }
     }
 }

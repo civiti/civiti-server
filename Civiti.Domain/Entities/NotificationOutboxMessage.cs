@@ -10,8 +10,9 @@ namespace Civiti.Domain.Entities;
 /// for a notification Civiti.Api raised itself.
 /// </para>
 /// <para>
-/// A row lives only until it is handed over. Rows that keep failing are kept, with the error,
-/// for inspection, and removed after a retention period.
+/// A handed-over row is marked <see cref="DeliveredAt"/> and removed a day later; keeping it that
+/// long lets the producer tell a lost acknowledgement from a lost insert. Rows that keep failing
+/// are kept, with the error, for inspection, and removed after a longer retention period.
 /// </para>
 /// </summary>
 public class NotificationOutboxMessage
@@ -31,6 +32,15 @@ public class NotificationOutboxMessage
     /// A row is eligible when this is null or in the past.
     /// </summary>
     public DateTime? LockedUntil { get; set; }
+
+    /// <summary>
+    /// The current claim's token. Every write that follows a claim requires it, so a dispatcher
+    /// whose lease ran out can't touch a row another one has taken over.
+    /// </summary>
+    public Guid? ClaimToken { get; set; }
+
+    /// <summary>When the message was handed to Civiti.Api's channel (or dropped by design).</summary>
+    public DateTime? DeliveredAt { get; set; }
 
     public int Attempts { get; set; }
 
