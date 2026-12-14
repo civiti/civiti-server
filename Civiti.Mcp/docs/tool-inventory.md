@@ -155,19 +155,38 @@ User-supplied strings in tool results, marked `[Untrusted]` on the response DTOs
 
 ## 3. Admin tools
 
-> **Not built.** No admin tool exists in `Civiti.Mcp/Tools`, no tool checks an admin scope, and neither `UserProfile.McpAdminAccessEnabled` nor `McpPendingAdminActions` exists. This section keeps the design for a later phase.
+Admin tools let an admin moderate the approval queue from an MCP client. Every one calls `IMcpAdminContext` before anything else, and nothing else in `Civiti.Mcp` grants admin rights. A call passes only when **all** of these hold, checked in this order, and fails closed with the first that doesn't:
 
-All admin tools require `civiti.admin.read` or `civiti.admin.write` **and** the underlying Supabase role `admin` **and** `UserProfile.McpAdminAccessEnabled` to be `true`. See [`auth-design.md#9`](auth-design.md#9-admin-specific-hardening).
+| Check | `reason` when it fails |
+| --- | --- |
+| The request carries a token. | `unauthenticated` |
+| The token has the tool's scope, `civiti.admin.read` or `civiti.admin.write`. The two are independent. | `missing_scope` |
+| The token has a `sub`. | `missing_subject` |
+| The token's role claim is `admin`. | `not_admin` |
+| A live Civiti profile matches the `sub`. | `user_profile_missing` |
+| That admin's MCP admin access is switched on, read from the database on every call. | `mcp_admin_disabled` |
+
+The last check is what makes switching access off immediate: an issued access token stays valid for up to 15 minutes, but every admin call re-reads the switch. See [`auth-design.md` §9](auth-design.md#9-admin-specific-hardening) for the switch and how sessions are revoked.
+
+`tools/list` hides the admin tools unless the token carries an admin scope, so citizens and `/mcp/public` never see them. That is visibility only; the gate above decides every call.
+
+**No client can reach these tools yet.** `AdminScopeFilter` grants admin scopes only to the allow-listed `claude-desktop` and `claude-code` clients on a `127.0.0.1` callback, while Claude Desktop and claude.ai register through DCR, which is capped at `civiti.read` and `civiti.write`, and Claude Code uses a `localhost` callback that `/register` rejects. Discovery doesn't advertise the admin scopes either, so a client wouldn't ask for them. See [`auth-design.md` §9](auth-design.md#9-admin-specific-hardening).
 
 ### 3.1 Read
 
-| Tool | Scope | Backing service | Input summary | Rate class |
+| Tool | Endpoint | Scope | Access | Purpose |
 | --- | --- | --- | --- | --- |
-| `list_pending_issues` | `civiti.admin.read` | `AdminService.GetPendingIssuesAsync(take, skip)` | paging | `read.cheap` |
-| `get_pending_issue` | `civiti.admin.read` | `AdminService.GetIssueAsync(id)` | `id` | `read.cheap` |
-| `get_moderation_stats` | `civiti.admin.read` | `AdminService.GetModerationStatsAsync()` | none | `read.cheap` |
-| `get_platform_statistics` | `civiti.admin.read` | `AdminService.GetStatisticsAsync()` | none | `read.cheap` |
-| `list_reports` | `civiti.admin.read` | `ReportService.ListAsync(status?)` | `status?` | `read.cheap` |
+| `list_pending_issues` | Authenticated | `civiti.admin.read` | Read | List the issues waiting for moderation, newest change first, with `isReReview` on edits of published issues. |
+| `get_pending_issue` | Authenticated | `civiti.admin.read` | Read | Get one issue in full for review, in any status, with its history and, for an edit, the approved version and the changed fields. |
+| `get_moderation_stats` | Authenticated | `civiti.admin.read` | Read | Get the calling admin's own moderation numbers. |
+| `get_platform_statistics` | Authenticated | `civiti.admin.read` | Read | Get platform-wide numbers for `7d`, `30d`, `90d`, `1y` or `all`. |
+
+They wrap `IAdminService.GetPendingIssuesAsync`, `GetIssueDetailsForAdminAsync`, `GetModerationStatsAsync` and `GetStatisticsAsync`, the same methods as the REST admin endpoints.
+
+- **`list_pending_issues`** sorts by `updatedAt` by default, not by creation date, so an owner's edit of an old issue comes first instead of last. It pages at most 50.
+- **`get_pending_issue`** returns everything the web admin shows except the author's email and phone and the admins' emails in the history. Those would go to a third-party model with every review, and no decision needs them.
+- **Untrusted text.** Every free-text field in these results comes back in the untrusted-content envelope (§2.3), including the photo URLs of an approved snapshot. This is the content being moderated, so it is the likeliest place for a prompt-injection attempt.
+- **No `list_reports`.** The design listed it, but no service or REST endpoint lists reports: `IReportService` only creates them. It belongs on REST first.
 
 ### 3.2 Write (two-step confirmation)
 

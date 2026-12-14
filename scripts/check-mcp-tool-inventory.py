@@ -23,13 +23,15 @@ SCOPE_BY_AUTH_HELPER = {
     "ResolveCitizenAsync": "civiti.read",
     "RequireCitizenWriteAsync": "civiti.write",
     "ResolveCitizenWriteAsync": "civiti.write",
+    "RequireAdminReadAsync": "civiti.admin.read",
+    "RequireAdminWriteAsync": "civiti.admin.write",
 }
 
 TOOL_ATTRIBUTE = re.compile(r'\[McpServerTool\(Name = "([a-z_]+)"\)\]')
 # The leading dot keeps TryResolveCitizenAsync out: it is optional enrichment, not a gate.
 AUTH_HELPER = re.compile(r"\.(" + "|".join(SCOPE_BY_AUTH_HELPER) + r")\(")
 INVENTORY_ROW = re.compile(
-    r"^\| `([a-z_]+)` \| (Public|Authenticated) \| (none|`civiti\.[a-z]+`) \| (?:Read|Write) \|",
+    r"^\| `([a-z_]+)` \| (Public|Authenticated) \| (none|`civiti(?:\.[a-z]+)+`) \| (?:Read|Write) \|",
     re.MULTILINE,
 )
 

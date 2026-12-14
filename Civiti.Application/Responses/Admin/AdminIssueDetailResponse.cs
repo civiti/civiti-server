@@ -1,3 +1,4 @@
+using Civiti.Domain.Attributes;
 using Civiti.Domain.Entities;
 using Civiti.Application.Responses.Authority;
 using Civiti.Application.Responses.Issues;
@@ -13,10 +14,10 @@ public class AdminIssueDetailResponse
     public Guid Id { get; set; }
 
     /// <summary>Issue title</summary>
-    public string Title { get; set; } = string.Empty;
+    [Untrusted] public string Title { get; set; } = string.Empty;
 
     /// <summary>Full issue description</summary>
-    public string Description { get; set; } = string.Empty;
+    [Untrusted] public string Description { get; set; } = string.Empty;
 
     /// <summary>Issue category</summary>
     public IssueCategory Category { get; set; }
@@ -28,7 +29,7 @@ public class AdminIssueDetailResponse
     public IssueStatus Status { get; set; }
 
     /// <summary>Street address of the issue</summary>
-    public string Address { get; set; } = string.Empty;
+    [Untrusted] public string Address { get; set; } = string.Empty;
 
     /// <summary>GPS latitude</summary>
     public double Latitude { get; set; }
@@ -37,25 +38,25 @@ public class AdminIssueDetailResponse
     public double Longitude { get; set; }
 
     /// <summary>District or sector</summary>
-    public string? District { get; set; }
+    [Untrusted] public string? District { get; set; }
 
     /// <summary>What the reporter hopes to achieve</summary>
-    public string? DesiredOutcome { get; set; }
+    [Untrusted] public string? DesiredOutcome { get; set; }
 
     /// <summary>Description of the community impact</summary>
-    public string? CommunityImpact { get; set; }
+    [Untrusted] public string? CommunityImpact { get; set; }
 
     /// <summary>Admin notes from the review</summary>
-    public string? AdminNotes { get; set; }
+    [Untrusted] public string? AdminNotes { get; set; }
 
     /// <summary>Reason if the issue was rejected</summary>
-    public string? RejectionReason { get; set; }
+    [Untrusted] public string? RejectionReason { get; set; }
 
     /// <summary>When the issue was reviewed</summary>
     public DateTime? ReviewedAt { get; set; }
 
     /// <summary>Admin who reviewed the issue</summary>
-    public string? ReviewedBy { get; set; }
+    [Untrusted] public string? ReviewedBy { get; set; }
 
     /// <summary>When the issue was created</summary>
     public DateTime CreatedAt { get; set; }
@@ -67,13 +68,13 @@ public class AdminIssueDetailResponse
     public Guid UserId { get; set; }
 
     /// <summary>Display name of the reporting user</summary>
-    public string UserName { get; set; } = string.Empty;
+    [Untrusted] public string UserName { get; set; } = string.Empty;
 
     /// <summary>Email of the reporting user</summary>
-    public string UserEmail { get; set; } = string.Empty;
+    [Untrusted] public string UserEmail { get; set; } = string.Empty;
 
     /// <summary>Phone number of the reporting user</summary>
-    public string? UserPhone { get; set; }
+    [Untrusted] public string? UserPhone { get; set; }
 
     /// <summary>Total issues reported by this user</summary>
     public int UserTotalIssues { get; set; }
@@ -140,19 +141,19 @@ public class ApprovedIssueSnapshotResponse
     /// <summary>When this content was approved.</summary>
     public DateTime ApprovedAt { get; set; }
 
-    public string Title { get; set; } = string.Empty;
-    public string Description { get; set; } = string.Empty;
+    [Untrusted] public string Title { get; set; } = string.Empty;
+    [Untrusted] public string Description { get; set; } = string.Empty;
     public IssueCategory Category { get; set; }
-    public string Address { get; set; } = string.Empty;
-    public string? District { get; set; }
+    [Untrusted] public string Address { get; set; } = string.Empty;
+    [Untrusted] public string? District { get; set; }
     public double Latitude { get; set; }
     public double Longitude { get; set; }
     public UrgencyLevel Urgency { get; set; }
-    public string? DesiredOutcome { get; set; }
-    public string? CommunityImpact { get; set; }
+    [Untrusted] public string? DesiredOutcome { get; set; }
+    [Untrusted] public string? CommunityImpact { get; set; }
 
     /// <summary>Photo URLs in their approved order — index 0 was the primary photo.</summary>
-    public List<string> PhotoUrls { get; set; } = [];
+    [Untrusted] public List<string> PhotoUrls { get; set; } = [];
 
     /// <summary>
     /// Authorities as they stood at approval, by value: a predefined authority may have been
@@ -164,8 +165,8 @@ public class ApprovedIssueSnapshotResponse
 /// <summary>An authority as recorded in an approved snapshot.</summary>
 public class ApprovedIssueAuthorityResponse
 {
-    public string Name { get; set; } = string.Empty;
-    public string Email { get; set; } = string.Empty;
+    [Untrusted] public string Name { get; set; } = string.Empty;
+    [Untrusted] public string Email { get; set; } = string.Empty;
 }
 
 /// <summary>
@@ -183,7 +184,7 @@ public class AdminIssuePhotoResponse
     public string? ThumbnailUrl { get; set; }
 
     /// <summary>Optional description of the photo</summary>
-    public string? Description { get; set; }
+    [Untrusted] public string? Description { get; set; }
 
     /// <summary>Whether this is the primary/main photo</summary>
     public bool IsPrimary { get; set; }

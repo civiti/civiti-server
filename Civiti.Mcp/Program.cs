@@ -288,6 +288,7 @@ builder.Services.AddScoped<IReportService, ReportService>();
 // opt-in: Civiti.Api's admin endpoint does.
 builder.Services.AddScoped<IMcpAdminAccessReader, McpAdminAccessReader>();
 builder.Services.AddScoped<IMcpAdminContext, McpAdminContext>();
+builder.Services.AddScoped<IAdminService, AdminService>();
 
 // Rate limiting per tool-inventory.md §1 `read.public` class: 30 requests / min per source IP.
 // Defense-in-depth on top of the service-layer per-IP cooldowns — an attacker still has to pay
@@ -354,7 +355,10 @@ builder.Services.AddMcpServer()
     .WithTools<MyCommentTools>(mcpSerializerOptions)
     .WithTools<MyProfileWriteTools>(mcpSerializerOptions)
     .WithTools<MyReportTools>(mcpSerializerOptions)
-    .WithTools<MyBlockTools>(mcpSerializerOptions);
+    .WithTools<MyBlockTools>(mcpSerializerOptions)
+    // §3 admin tools — see Civiti.Mcp/docs/tool-inventory.md §3. Every one calls IMcpAdminContext
+    // first, and McpAdminToolVisibility hides them from tokens without an admin scope.
+    .WithTools<AdminReadTools>(mcpSerializerOptions);
 
 var app = builder.Build();
 
