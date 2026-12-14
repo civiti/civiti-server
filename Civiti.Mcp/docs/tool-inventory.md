@@ -184,7 +184,7 @@ The last check is what makes switching access off immediate: an issued access to
 They wrap `IAdminService.GetPendingIssuesAsync`, `GetIssueDetailsForAdminAsync`, `GetModerationStatsAsync` and `GetStatisticsAsync`, the same methods as the REST admin endpoints.
 
 - **`list_pending_issues`** sorts by `updatedAt` by default, not by creation date, so an owner's edit of an old issue comes first instead of last. It pages at most 50.
-- **`get_pending_issue`** returns everything the web admin shows except the author's email and phone and the admins' emails in the history. Those would go to a third-party model with every review, and no decision needs them.
+- **`get_pending_issue`** returns everything the web admin shows, resolution photos included, except the author's email and phone and the admins' emails in the history. Those would go to a third-party model with every review, and no decision needs them.
 - **Untrusted text.** Every free-text field in these results comes back in the untrusted-content envelope (§2.3), including the photo URLs of an approved snapshot. This is the content being moderated, so it is the likeliest place for a prompt-injection attempt.
 - **No `list_reports`.** The design listed it, but no service or REST endpoint lists reports: `IReportService` only creates them. It belongs on REST first.
 
@@ -202,7 +202,7 @@ No admin tool changes an issue in one call. A `propose_*` tool records what woul
 
 `bulk_approve` is not offered: one proposal per issue keeps every decision in front of a human.
 
-**Propose.** The tool validates its text against the same request DTOs as the REST decision endpoints, then stores a row in `McpPendingAdminActions` with the issue's status and `updatedAt` at that moment. It returns a `pendingActionId`, a summary and the next step. The summary's `whatHappens` sentence is written by the server from fixed text and never contains user content; the issue title, reason and notes are in their own untrusted fields. Approving or rejecting an issue that isn't waiting for review (`Submitted` or `UnderReview`) is refused at once with `issue_not_reviewable`. Requesting changes isn't limited that way, because the service allows it on a published issue too.
+**Propose.** Each `propose_*` tool takes `expectedUpdatedAt`, the issue's `updatedAt` exactly as `get_pending_issue` returned it. If the issue has changed since, the proposal is refused with `issue_changed`, so a decision is always about the version the admin read. The tool validates its text against the same request DTOs as the REST decision endpoints, then stores a row in `McpPendingAdminActions` with the issue's status and that `updatedAt`. It returns a `pendingActionId`, a summary and the next step. The summary's `whatHappens` sentence is written by the server from fixed text and never contains user content; the issue title, reason and notes are in their own untrusted fields. Approving or rejecting an issue that isn't waiting for review (`Submitted` or `UnderReview`) is refused at once with `issue_not_reviewable`. Requesting changes isn't limited that way, because the service allows it on a published issue too. When the issue has resolution photos, the summary says that requesting changes permanently deletes them.
 
 **Confirm.** It re-runs the full admin gate, so switching access off between the two calls stops the change. Then:
 
@@ -224,7 +224,7 @@ The author is notified as for a web decision, through the notification outbox (s
 | `pending_action_not_found` | No proposal with that id for this admin. |
 | `pending_action_expired` | More than 5 minutes passed. Propose again. |
 | `pending_action_already_resolved` | Already confirmed or cancelled. |
-| `issue_changed` | Confirm: the issue changed after the proposal, through an owner edit or another admin's decision. Nothing was done. Read it again and propose afresh. |
+| `issue_changed` | Propose or confirm: the issue changed after it was read, through an owner edit, another admin's decision or a new report. Nothing was done. Read it again and propose afresh. Retrying a confirm after this says the earlier one did not apply. |
 | `rate_limited` | Over the per-admin limit. |
 
 ### Pending-action storage

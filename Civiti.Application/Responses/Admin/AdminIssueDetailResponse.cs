@@ -178,10 +178,10 @@ public class AdminIssuePhotoResponse
     public Guid Id { get; set; }
 
     /// <summary>Full-size photo URL</summary>
-    public string Url { get; set; } = string.Empty;
+    [Untrusted] public string Url { get; set; } = string.Empty;
 
     /// <summary>Thumbnail URL for list views</summary>
-    public string? ThumbnailUrl { get; set; }
+    [Untrusted] public string? ThumbnailUrl { get; set; }
 
     /// <summary>Optional description of the photo</summary>
     [Untrusted] public string? Description { get; set; }

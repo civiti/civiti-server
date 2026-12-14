@@ -4,6 +4,7 @@ using Civiti.Application.Requests.Admin;
 using Civiti.Application.Responses.Admin;
 using Civiti.Application.Responses.Authority;
 using Civiti.Application.Responses.Common;
+using Civiti.Application.Responses.Issues;
 using Civiti.Application.Services;
 using Civiti.Domain.Entities;
 using Civiti.Mcp.Authorization;
@@ -127,6 +128,8 @@ public class AdminReadToolsTests
             }
         ],
         Authorities = [new IssueAuthorityResponse { Name = "Primăria", Email = "primarie@test.ro", IsPredefined = true }],
+        Photos = [new AdminIssuePhotoResponse { Url = "https://cdn.test/now.jpg", IsPrimary = true }],
+        ResolutionPhotos = [new IssueResolutionPhotoResponse { Url = "https://cdn.test/proof.jpg" }],
         ApprovedSnapshot = new ApprovedIssueSnapshotResponse
         {
             Title = "Groapă veche",
@@ -167,6 +170,8 @@ public class AdminReadToolsTests
         JsonElement photoUrls = json.GetProperty("approvedSnapshot").GetProperty("photoUrls");
         photoUrls.GetArrayLength().Should().Be(2);
         photoUrls.EnumerateArray().Should().OnlyContain(p => p.GetProperty("untrusted").GetBoolean());
+        json.GetProperty("photos")[0].GetProperty("url").GetProperty("untrusted").GetBoolean().Should().BeTrue();
+        json.GetProperty("resolutionPhotos")[0].GetProperty("url").GetProperty("untrusted").GetBoolean().Should().BeTrue();
         json.GetProperty("isReReview").GetBoolean().Should().BeTrue();
         json.GetProperty("changedFields")[0].GetString().Should().Be("title");
     }
@@ -212,6 +217,10 @@ public class McpAdminToolVisibilityTests
         [new Claim(OpenIddictConstants.Claims.Subject, "sub"), new Claim(OpenIddictConstants.Claims.Scope, scope)],
         authenticationType: "Bearer"));
 
+    /// <summary>
+    /// An unauthenticated principal. The MCP transport actually passes null for an anonymous
+    /// request (it attaches the user only when authenticated); both must hide the admin tools.
+    /// </summary>
     private static readonly ClaimsPrincipal Anonymous = new(new ClaimsIdentity());
 
     private static List<Tool> Listed(params string[] names) => names.Select(n => new Tool { Name = n }).ToList();
@@ -231,6 +240,7 @@ public class McpAdminToolVisibilityTests
 
         McpAdminToolVisibility.Visible(tools, Token("civiti.read civiti.write")).Select(t => t.Name).Should().Equal("get_issue");
         McpAdminToolVisibility.Visible(tools, Anonymous).Select(t => t.Name).Should().Equal("get_issue");
+        McpAdminToolVisibility.Visible(tools, null).Select(t => t.Name).Should().Equal("get_issue");
     }
 
     [Theory]
@@ -244,10 +254,10 @@ public class McpAdminToolVisibilityTests
     }
 
     [Fact]
-    public void WithNoPrincipalAtAll_ListsEverything_AndLeavesItToTheGate()
+    public void WithNoPrincipalAtAll_WhichIsHowTheAnonymousMountArrives_HidesTheAdminTools()
     {
         var tools = Listed([.. McpAdminToolVisibility.AdminToolNames, "get_issue"]);
 
-        McpAdminToolVisibility.Visible(tools, null).Should().HaveCount(tools.Count);
+        McpAdminToolVisibility.Visible(tools, null).Select(t => t.Name).Should().Equal("get_issue");
     }
 }

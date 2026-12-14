@@ -275,7 +275,12 @@ public static class AdminEndpoints
             return change.Outcome switch
             {
                 McpAdminAccessChangeOutcome.Success =>
-                    Results.Ok(new { enabled = change.Enabled, revokedSessions = change.RevokedSessions }),
+                    Results.Ok(new
+                    {
+                        enabled = change.Enabled,
+                        revokedSessions = change.RevokedSessions,
+                        revokedAuthorizations = change.RevokedAuthorizations
+                    }),
                 McpAdminAccessChangeOutcome.TargetNotFound =>
                     Results.NotFound(new { error = DomainErrors.UserProfileNotFound }),
                 McpAdminAccessChangeOutcome.CannotEnableForAnotherUser => Results.Problem(

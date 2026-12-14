@@ -72,11 +72,11 @@ public sealed class McpAdminAccessService(
 
         // Revoke on every switch-off, not only on a true→false change: a repeated call is how an
         // operator makes sure, and revoking already-revoked sessions is a no-op.
-        var revoked = enabled
-            ? 0
+        McpRevocation revoked = enabled
+            ? new McpRevocation(0, 0)
             : await revoker.RevokeForUserAsync(targetSupabaseUserId, McpAdminSessionRevoker.AdminAccessDisabledReason, cancellationToken);
 
-        return new McpAdminAccessChange(McpAdminAccessChangeOutcome.Success, enabled, revoked);
+        return new McpAdminAccessChange(McpAdminAccessChangeOutcome.Success, enabled, revoked.Sessions, revoked.Authorizations);
     }
 
     private Task<Guid?> FindProfileIdAsync(string supabaseUserId, CancellationToken cancellationToken) =>

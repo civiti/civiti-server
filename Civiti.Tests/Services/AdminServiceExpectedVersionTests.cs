@@ -157,6 +157,36 @@ public class AdminServiceExpectedVersionTests : IDisposable
     }
 
     [Fact]
+    public async Task Reject_AnEditLandingBetweenReadAndClaim_IsCaughtByTheClaim()
+    {
+        var (admin, issue) = await SeedAsync();
+        var rival = new RivalWriteInterceptor("""UPDATE "Issues" SET "UpdatedAt" = '2031-01-01 00:00:00'""");
+
+        var result = await Service(rival).RejectIssueAsync(issue.Id,
+            new RejectIssueRequest { Reason = "Duplicat", ExpectedUpdatedAt = issue.UpdatedAt }, admin.SupabaseUserId);
+
+        rival.RowsChanged.Should().Be(1, "the test means nothing unless the rival really moved the row");
+        result.Code.Should().Be(ErrorCodes.IssueChangedSinceReview);
+        (await ReloadAsync(issue.Id)).Status.Should().Be(IssueStatus.Submitted);
+        (await AdminActionCountAsync(issue.Id)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task RequestChanges_AnEditLandingBetweenReadAndClaim_IsCaughtByTheClaim()
+    {
+        var (admin, issue) = await SeedAsync();
+        var rival = new RivalWriteInterceptor("""UPDATE "Issues" SET "UpdatedAt" = '2031-01-01 00:00:00'""");
+
+        var result = await Service(rival).RequestChangesAsync(issue.Id,
+            new RequestChangesRequest { RequestedChanges = "O poză", ExpectedUpdatedAt = issue.UpdatedAt }, admin.SupabaseUserId);
+
+        rival.RowsChanged.Should().Be(1, "the test means nothing unless the rival really moved the row");
+        result.Code.Should().Be(ErrorCodes.IssueChangedSinceReview);
+        (await ReloadAsync(issue.Id)).Status.Should().Be(IssueStatus.Submitted);
+        (await AdminActionCountAsync(issue.Id)).Should().Be(0);
+    }
+
+    [Fact]
     public async Task Reject_LosingARaceToAnotherDecision_DoesNotOverwriteIt()
     {
         // Before this change rejection had no claim: it would have overwritten the approval.

@@ -219,7 +219,7 @@ What a client or user sees, and what it means:
 | Tool returns `reason: "missing_scope"` | The token lacks `civiti.read` or `civiti.write`, or an admin scope for an admin tool | Reconnect and approve the scope. |
 | Admin tool returns `reason: "not_admin"` | The token's role claim isn't `admin` | Only Supabase admins can use admin tools. |
 | Admin tool returns `reason: "mcp_admin_disabled"` | The admin's MCP admin access is off | Switch it on through Civiti.Api (see Authentication). |
-| `confirm_admin_action` returns `reason: "issue_changed"` | The issue was edited, or decided by another admin, after the proposal | Read it again with `get_pending_issue` and propose again. |
+| A `propose_*` tool or `confirm_admin_action` returns `reason: "issue_changed"` | The issue was edited, decided by another admin or reported after it was read | Read it again with `get_pending_issue` and propose again. |
 | Tool returns `reason: "user_profile_missing"` | The account hasn't finished signup | Finish signup in the app. |
 | Tool returns a generic error | The service refused the call, for example a comment rate limit | Check the `Civiti-MCP` logs. |
 

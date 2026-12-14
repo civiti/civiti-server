@@ -45,5 +45,6 @@ public enum McpAdminAccessChangeOutcome
 
 /// <param name="Outcome">Whether the change was made.</param>
 /// <param name="Enabled">The stored value after the call (on failure, the value it still has).</param>
-/// <param name="RevokedSessions">Admin-scoped MCP sessions revoked by switching access off.</param>
-public sealed record McpAdminAccessChange(McpAdminAccessChangeOutcome Outcome, bool Enabled, int RevokedSessions);
+/// <param name="RevokedSessions">Admin-scoped MCP session rows marked revoked by switching access off.</param>
+/// <param name="RevokedAuthorizations">Admin-scoped OAuth authorizations revoked, each with all its tokens.</param>
+public sealed record McpAdminAccessChange(McpAdminAccessChangeOutcome Outcome, bool Enabled, int RevokedSessions, int RevokedAuthorizations = 0);

@@ -15,13 +15,17 @@ public interface IMcpPendingAdminActionService
 {
     /// <summary>
     /// Records what the decision would do and returns a summary for the admin to read. Changes
-    /// nothing else. <paramref name="reason"/> is the rejection reason or the requested changes;
-    /// <paramref name="notes"/> the approval notes or the rejection's internal notes.
+    /// nothing else. <paramref name="expectedUpdatedAt"/> is the issue's <c>updatedAt</c> as the
+    /// admin read it: the proposal is refused if the issue has changed since, so a decision is
+    /// always tied to the version that was actually reviewed. <paramref name="reason"/> is the
+    /// rejection reason or the requested changes; <paramref name="notes"/> the approval notes or the
+    /// rejection's internal notes.
     /// </summary>
     Task<PendingAdminActionResult> ProposeAsync(
         PendingAdminActor actor,
         McpPendingAdminActionType actionType,
         Guid issueId,
+        DateTime expectedUpdatedAt,
         string? reason,
         string? notes,
         CancellationToken cancellationToken = default);
@@ -69,7 +73,7 @@ public enum PendingAdminActionOutcome
     /// <summary>Already confirmed or cancelled.</summary>
     AlreadyResolved,
 
-    /// <summary>The issue changed after the proposal; nothing was done.</summary>
+    /// <summary>The issue changed after it was read; nothing was done.</summary>
     IssueChanged,
 
     /// <summary>The moderation service refused for another reason; see the message.</summary>

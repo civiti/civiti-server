@@ -207,9 +207,11 @@ internal sealed class McpSessionRoleRevalidationSweep(
             await using var scope = scopeFactory.CreateAsyncScope();
             var revoker = scope.ServiceProvider.GetRequiredService<McpAdminSessionRevoker>();
             var revoked = await revoker.RevokeWithoutAdminAccessAsync(cancellationToken);
-            if (revoked > 0)
+            if (revoked.Sessions > 0 || revoked.Authorizations > 0)
             {
-                logger.LogInformation("McpSession sweep revoked {Count} admin-scoped session(s) without MCP admin access", revoked);
+                logger.LogInformation(
+                    "McpSession sweep revoked {Sessions} admin-scoped session(s) and {Authorizations} authorization(s) without MCP admin access",
+                    revoked.Sessions, revoked.Authorizations);
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

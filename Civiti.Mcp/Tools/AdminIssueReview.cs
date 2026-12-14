@@ -43,6 +43,10 @@ public sealed class AdminIssueReview
 
     public AdminIssueReviewAuthor Author { get; init; } = new();
     public List<AdminIssuePhotoResponse> Photos { get; init; } = [];
+
+    /// <summary>The author's proof photos for a resolution. Requesting changes deletes them.</summary>
+    public List<IssueResolutionPhotoResponse> ResolutionPhotos { get; init; } = [];
+
     public List<IssueAuthorityResponse> Authorities { get; init; } = [];
     public List<AdminIssueReviewHistoryEntry> History { get; init; } = [];
 
@@ -84,6 +88,7 @@ public sealed class AdminIssueReview
             Points = detail.UserPoints
         },
         Photos = detail.Photos,
+        ResolutionPhotos = detail.ResolutionPhotos,
         Authorities = detail.Authorities,
         History = detail.AdminActions
             .Select(a => new AdminIssueReviewHistoryEntry

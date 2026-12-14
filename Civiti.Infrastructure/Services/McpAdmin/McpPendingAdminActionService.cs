@@ -23,10 +23,14 @@ public sealed class McpPendingAdminActionService(
     /// <summary>How long a settled or expired proposal is kept for reference before it is deleted.</summary>
     public static readonly TimeSpan Retention = TimeSpan.FromHours(24);
 
+    private const string IssueChangedMessage =
+        "The issue changed after it was read (an edit, another admin's decision or a new report), so nothing was done. Read it again with get_pending_issue and propose on what you see.";
+
     public async Task<PendingAdminActionResult> ProposeAsync(
         PendingAdminActor actor,
         McpPendingAdminActionType actionType,
         Guid issueId,
+        DateTime expectedUpdatedAt,
         string? reason,
         string? notes,
         CancellationToken cancellationToken = default)
@@ -39,7 +43,8 @@ public sealed class McpPendingAdminActionService(
                 i.Title,
                 i.Status,
                 i.UpdatedAt,
-                IsReReview = context.IssueApprovedSnapshots.Any(s => s.IssueId == i.Id)
+                IsReReview = context.IssueApprovedSnapshots.Any(s => s.IssueId == i.Id),
+                ResolutionPhotoCount = i.ResolutionPhotos.Count
             })
             .FirstOrDefaultAsync(cancellationToken);
 
@@ -55,6 +60,14 @@ public sealed class McpPendingAdminActionService(
         {
             return new PendingAdminActionResult(PendingAdminActionOutcome.IssueNotReviewable,
                 $"The issue is {issue.Status}, not waiting for review, so it can't be {(actionType == McpPendingAdminActionType.Approve ? "approved" : "rejected")}.");
+        }
+
+        // The proposal must be about the version the admin read, not whatever is stored by the
+        // time they propose: otherwise an edit made between reading and proposing would be
+        // approved unseen. Compared at the precision the database keeps, as the edit check does.
+        if (UtcTimestamp.NormalizeToUtc(expectedUpdatedAt) != UtcTimestamp.Truncate(issue.UpdatedAt))
+        {
+            return new PendingAdminActionResult(PendingAdminActionOutcome.IssueChanged, IssueChangedMessage);
         }
 
         DateTime now = UtcTimestamp.Now();
@@ -93,7 +106,7 @@ public sealed class McpPendingAdminActionService(
             IsReReview = issue.IsReReview,
             Reason = reason,
             Notes = notes,
-            WhatHappens = DescribeEffect(actionType, issue.Status, issue.IsReReview),
+            WhatHappens = DescribeEffect(actionType, issue.Status, issue.IsReReview, issue.ResolutionPhotoCount),
             ExpiresAt = pending.ExpiresAt
         };
 
@@ -147,8 +160,8 @@ public sealed class McpPendingAdminActionService(
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            await RecordOutcomeAsync(pendingActionId, "failed", "The decision could not be saved.", cancellationToken);
             logger.LogError(ex, "Confirming MCP admin action {PendingActionId} failed", pendingActionId);
+            await RecordOutcomeAsync(pendingActionId, "failed", "The decision could not be saved.");
             throw;
         }
 
@@ -156,19 +169,18 @@ public sealed class McpPendingAdminActionService(
         if (response.Success)
         {
             result = new PendingAdminActionResult(PendingAdminActionOutcome.Applied, response.Message ?? "Done.", NewStatus: response.NewStatus);
-            await RecordOutcomeAsync(pendingActionId, "applied", response.Message, cancellationToken);
+            await RecordOutcomeAsync(pendingActionId, "applied", response.Message);
         }
         else if (response.Code is ErrorCodes.IssueChangedSinceReview or ErrorCodes.IssueNotReviewable)
         {
             // It was reviewable at the proposal, so either way the issue moved on.
-            result = new PendingAdminActionResult(PendingAdminActionOutcome.IssueChanged,
-                "The issue changed after the proposal (an owner edit or another admin's decision), so nothing was done. Read it again and propose afresh.");
-            await RecordOutcomeAsync(pendingActionId, "issue_changed", response.Message, cancellationToken);
+            result = new PendingAdminActionResult(PendingAdminActionOutcome.IssueChanged, IssueChangedMessage);
+            await RecordOutcomeAsync(pendingActionId, "issue_changed", response.Message);
         }
         else
         {
             result = new PendingAdminActionResult(PendingAdminActionOutcome.Failed, response.Message ?? "The decision was refused.");
-            await RecordOutcomeAsync(pendingActionId, "failed", response.Message, cancellationToken);
+            await RecordOutcomeAsync(pendingActionId, "failed", response.Message);
         }
 
         logger.LogInformation(
@@ -211,28 +223,52 @@ public sealed class McpPendingAdminActionService(
             return new PendingAdminActionResult(PendingAdminActionOutcome.NotFound, "No pending action with this id for this admin.");
         }
 
-        if (pending.ConfirmedAt is not null || pending.CanceledAt is not null)
+        if (pending.CanceledAt is not null)
         {
-            return new PendingAdminActionResult(PendingAdminActionOutcome.AlreadyResolved,
-                pending.ConfirmedAt is not null ? "This action was already confirmed." : "This action was cancelled.");
+            return new PendingAdminActionResult(PendingAdminActionOutcome.AlreadyResolved, "This action was cancelled.");
+        }
+
+        if (pending.ConfirmedAt is not null)
+        {
+            // Say what the earlier confirm led to: a retry after a lost response or a failure
+            // must not read as though the decision had been made.
+            var message = pending.Outcome switch
+            {
+                "applied" => "This action was already confirmed and applied.",
+                "issue_changed" => "An earlier confirm of this proposal did not apply it, because the issue had changed. Read the issue again and propose afresh.",
+                "failed" => $"An earlier confirm of this proposal failed ({pending.OutcomeMessage ?? "no detail"}), so nothing was applied. Propose afresh.",
+                _ => "An earlier confirm of this proposal is still running or its result was not recorded. Check the issue with get_pending_issue before proposing again."
+            };
+            return new PendingAdminActionResult(PendingAdminActionOutcome.AlreadyResolved, message);
         }
 
         return new PendingAdminActionResult(PendingAdminActionOutcome.Expired,
             $"This proposal expired {Math.Max(0, (int)(now - pending.ExpiresAt).TotalMinutes)} minute(s) ago. Propose it again.");
     }
 
-    private Task<int> RecordOutcomeAsync(Guid pendingActionId, string outcome, string? message, CancellationToken cancellationToken)
+    /// <summary>
+    /// Best-effort: the decision is already made (or refused) when this runs, so failing to note
+    /// it must not turn into a tool error that hides what happened.
+    /// </summary>
+    private async Task RecordOutcomeAsync(Guid pendingActionId, string outcome, string? message)
     {
         var truncated = Truncate(message, 500);
-        return context.McpPendingAdminActions
-            .Where(a => a.Id == pendingActionId)
-            .ExecuteUpdateAsync(s => s
-                .SetProperty(a => a.Outcome, outcome)
-                .SetProperty(a => a.OutcomeMessage, truncated), CancellationToken.None);
+        try
+        {
+            await context.McpPendingAdminActions
+                .Where(a => a.Id == pendingActionId)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(a => a.Outcome, outcome)
+                    .SetProperty(a => a.OutcomeMessage, truncated), CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not record outcome {Outcome} of MCP admin action {PendingActionId}", outcome, pendingActionId);
+        }
     }
 
     /// <summary>Server-written; never includes user-supplied text.</summary>
-    private static string DescribeEffect(McpPendingAdminActionType actionType, IssueStatus status, bool isReReview)
+    private static string DescribeEffect(McpPendingAdminActionType actionType, IssueStatus status, bool isReReview, int resolutionPhotoCount)
     {
         var effect = actionType switch
         {
@@ -245,6 +281,11 @@ public sealed class McpPendingAdminActionService(
                 : "Requesting changes moves the issue to UnderReview and emails its author the changes above.",
             _ => string.Empty
         };
+
+        if (actionType == McpPendingAdminActionType.RequestChanges && resolutionPhotoCount > 0)
+        {
+            effect += $" It also permanently deletes the author's {resolutionPhotoCount} resolution photo(s).";
+        }
 
         return isReReview && actionType == McpPendingAdminActionType.Approve
             ? effect + " This is an edit of an issue that was already published: compare it with the approved version (get_pending_issue) before approving."

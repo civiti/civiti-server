@@ -8,8 +8,16 @@ using OpenIddict.Abstractions;
 namespace Civiti.Infrastructure.Services.McpAdmin;
 
 /// <summary>
-/// Ends admin-scoped MCP sessions: stamps <see cref="McpSession.RevokedAt"/> and revokes the
-/// session's refresh token, so the client's next refresh fails.
+/// Ends a user's admin-capable MCP access: revokes every OpenIddict authorization of theirs that
+/// carries an admin scope, together with all of its tokens, and stamps the matching
+/// <see cref="McpSession"/> rows revoked.
+/// <para>
+/// Revoking by authorization rather than by the one refresh token an <see cref="McpSession"/> row
+/// points at matters: that row is kept per user and client, so a second sign-in from the same
+/// client starts a second token chain the row no longer links to. Every code grant gets its own
+/// authorization, and every rotated refresh token keeps its authorization id, so revoking the
+/// authorization ends all chains at once.
+/// </para>
 /// <para>
 /// Shared by the two places that do this: Civiti.Api's kill-switch, when an admin's MCP access is
 /// switched off, and Civiti.Auth's five-minute sweep, which catches anything the kill-switch did
@@ -24,6 +32,7 @@ namespace Civiti.Infrastructure.Services.McpAdmin;
 /// </summary>
 public sealed class McpAdminSessionRevoker(
     CivitiDbContext context,
+    IOpenIddictAuthorizationManager authorizationManager,
     IOpenIddictTokenManager tokenManager,
     ILogger<McpAdminSessionRevoker> logger)
 {
@@ -31,14 +40,16 @@ public sealed class McpAdminSessionRevoker(
 
     public static readonly string[] AdminScopes = ["civiti.admin.read", "civiti.admin.write"];
 
-    /// <summary>Revokes every active admin-scoped session of one user. Returns how many.</summary>
-    public async Task<int> RevokeForUserAsync(string supabaseUserId, string reason, CancellationToken cancellationToken)
+    /// <summary>Revokes all admin-capable MCP access of one user.</summary>
+    public async Task<McpRevocation> RevokeForUserAsync(string supabaseUserId, string reason, CancellationToken cancellationToken)
     {
         List<McpSession> sessions = await ActiveAdminSessions()
             .Where(s => s.SupabaseUserId == supabaseUserId)
             .ToListAsync(cancellationToken);
 
-        return await RevokeAsync(sessions, reason, cancellationToken);
+        var authorizations = await RevokeAdminAuthorizationsAsync(supabaseUserId, cancellationToken);
+        var stamped = await StampAsync(sessions, reason, cancellationToken);
+        return new McpRevocation(stamped, authorizations);
     }
 
     /// <summary>
@@ -46,7 +57,7 @@ public sealed class McpAdminSessionRevoker(
     /// off or missing, or the profile is gone or deleted. Reads only the database, so it is safe
     /// to run when Supabase is unreachable. Returns how many.
     /// </summary>
-    public async Task<int> RevokeWithoutAdminAccessAsync(CancellationToken cancellationToken)
+    public async Task<McpRevocation> RevokeWithoutAdminAccessAsync(CancellationToken cancellationToken)
     {
         List<McpSession> sessions = await ActiveAdminSessions()
             .Where(s => !context.UserProfiles
@@ -56,14 +67,67 @@ public sealed class McpAdminSessionRevoker(
                     && context.McpAdminAccess.Any(a => a.UserProfileId == u.Id && a.Enabled)))
             .ToListAsync(cancellationToken);
 
-        return await RevokeAsync(sessions, AdminAccessDisabledReason, cancellationToken);
+        var authorizations = 0;
+        foreach (var supabaseUserId in sessions.Select(s => s.SupabaseUserId).Distinct(StringComparer.Ordinal))
+        {
+            authorizations += await RevokeAdminAuthorizationsAsync(supabaseUserId, cancellationToken);
+        }
+
+        var stamped = await StampAsync(sessions, AdminAccessDisabledReason, cancellationToken);
+        return new McpRevocation(stamped, authorizations);
+    }
+
+    /// <summary>
+    /// Revokes each still-valid authorization of the user that carries an admin scope, and every
+    /// token issued under it. Returns how many authorizations were revoked.
+    /// </summary>
+    private async Task<int> RevokeAdminAuthorizationsAsync(string supabaseUserId, CancellationToken cancellationToken)
+    {
+        var adminAuthorizations = new List<object>();
+        await foreach (object authorization in authorizationManager.FindBySubjectAsync(supabaseUserId, cancellationToken))
+        {
+            if (!await authorizationManager.HasStatusAsync(authorization, OpenIddictConstants.Statuses.Valid, cancellationToken))
+            {
+                continue;
+            }
+
+            var scopes = await authorizationManager.GetScopesAsync(authorization, cancellationToken);
+            if (scopes.Any(scope => AdminScopes.Contains(scope, StringComparer.Ordinal)))
+            {
+                adminAuthorizations.Add(authorization);
+            }
+        }
+
+        var revoked = 0;
+        foreach (object authorization in adminAuthorizations)
+        {
+            var id = await authorizationManager.GetIdAsync(authorization, cancellationToken);
+            if (await authorizationManager.TryRevokeAsync(authorization, cancellationToken))
+            {
+                revoked++;
+            }
+
+            if (id is not null)
+            {
+                await tokenManager.RevokeByAuthorizationIdAsync(id, cancellationToken);
+            }
+
+            logger.LogInformation("Revoked admin-scoped MCP authorization {AuthorizationId} of sub {Sub}", id, supabaseUserId);
+        }
+
+        return revoked;
     }
 
     private IQueryable<McpSession> ActiveAdminSessions() =>
         context.McpSessions.Where(s => s.RevokedAt == null
             && AdminScopes.Any(scope => s.ScopesGranted.Contains(scope)));
 
-    private async Task<int> RevokeAsync(List<McpSession> sessions, string reason, CancellationToken cancellationToken)
+    /// <summary>
+    /// Marks the session rows revoked, and revokes each row's linked refresh token too: a session
+    /// from before authorizations were checked, or one whose authorization lookup failed, still
+    /// loses the chain it points at.
+    /// </summary>
+    private async Task<int> StampAsync(List<McpSession> sessions, string reason, CancellationToken cancellationToken)
     {
         foreach (McpSession session in sessions)
         {
@@ -109,3 +173,7 @@ public sealed class McpAdminSessionRevoker(
         return sessions.Count;
     }
 }
+
+/// <param name="Sessions">McpSession rows marked revoked.</param>
+/// <param name="Authorizations">Admin-scoped OpenIddict authorizations revoked, with all their tokens.</param>
+public sealed record McpRevocation(int Sessions, int Authorizations);

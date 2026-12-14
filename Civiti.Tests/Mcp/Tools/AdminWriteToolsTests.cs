@@ -45,9 +45,9 @@ public class AdminWriteToolsTests : IDisposable
         var service = new Mock<IMcpPendingAdminActionService>(MockBehavior.Strict);
         var tools = Tools(service.Object);
 
-        Reason(await tools.ProposeApproveIssue(Guid.NewGuid())).Should().Be(reason);
-        Reason(await tools.ProposeRejectIssue(Guid.NewGuid(), "Duplicat")).Should().Be(reason);
-        Reason(await tools.ProposeRequestChanges(Guid.NewGuid(), "O poză")).Should().Be(reason);
+        Reason(await tools.ProposeApproveIssue(Guid.NewGuid(), DateTimeOffset.UtcNow)).Should().Be(reason);
+        Reason(await tools.ProposeRejectIssue(Guid.NewGuid(), DateTimeOffset.UtcNow, "Duplicat")).Should().Be(reason);
+        Reason(await tools.ProposeRequestChanges(Guid.NewGuid(), DateTimeOffset.UtcNow, "O poză")).Should().Be(reason);
         Reason(await tools.ConfirmAdminAction(Guid.NewGuid())).Should().Be(reason);
         Reason(await tools.CancelAdminAction(Guid.NewGuid())).Should().Be(reason);
     }
@@ -67,10 +67,10 @@ public class AdminWriteToolsTests : IDisposable
         GateAllows();
         var service = new Mock<IMcpPendingAdminActionService>();
         PendingAdminActionResult proposed = Proposed();
-        service.Setup(s => s.ProposeAsync(It.IsAny<PendingAdminActor>(), McpPendingAdminActionType.Approve, It.IsAny<Guid>(), null, "ok", It.IsAny<CancellationToken>()))
+        service.Setup(s => s.ProposeAsync(It.IsAny<PendingAdminActor>(), McpPendingAdminActionType.Approve, It.IsAny<Guid>(), It.IsAny<DateTime>(), null, "ok", It.IsAny<CancellationToken>()))
             .ReturnsAsync(proposed);
 
-        var result = await Tools(service.Object).ProposeApproveIssue(Guid.NewGuid(), "ok");
+        var result = await Tools(service.Object).ProposeApproveIssue(Guid.NewGuid(), DateTimeOffset.UtcNow, "ok");
 
         Json(result).GetProperty("ok").GetBoolean().Should().BeTrue();
         Json(result).GetProperty("pendingActionId").GetGuid().Should().Be(proposed.Proposal!.PendingActionId);
@@ -84,11 +84,11 @@ public class AdminWriteToolsTests : IDisposable
         GateAllows();
         PendingAdminActor? actor = null;
         var service = new Mock<IMcpPendingAdminActionService>();
-        service.Setup(s => s.ProposeAsync(It.IsAny<PendingAdminActor>(), It.IsAny<McpPendingAdminActionType>(), It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
-            .Callback<PendingAdminActor, McpPendingAdminActionType, Guid, string?, string?, CancellationToken>((a, _, _, _, _, _) => actor = a)
+        service.Setup(s => s.ProposeAsync(It.IsAny<PendingAdminActor>(), It.IsAny<McpPendingAdminActionType>(), It.IsAny<Guid>(), It.IsAny<DateTime>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+            .Callback<PendingAdminActor, McpPendingAdminActionType, Guid, DateTime, string?, string?, CancellationToken>((a, _, _, _, _, _, _) => actor = a)
             .ReturnsAsync(Proposed());
 
-        await Tools(service.Object).ProposeRejectIssue(Guid.NewGuid(), "Duplicat");
+        await Tools(service.Object).ProposeRejectIssue(Guid.NewGuid(), DateTimeOffset.UtcNow, "Duplicat");
 
         actor.Should().Be(new PendingAdminActor(Admin.SupabaseUserId, Admin.InternalUserId, Admin.ClientId));
     }
@@ -101,7 +101,7 @@ public class AdminWriteToolsTests : IDisposable
         GateAllows();
         var service = new Mock<IMcpPendingAdminActionService>(MockBehavior.Strict);
 
-        Reason(await Tools(service.Object).ProposeRejectIssue(Guid.NewGuid(), reason)).Should().Be("invalid_input");
+        Reason(await Tools(service.Object).ProposeRejectIssue(Guid.NewGuid(), DateTimeOffset.UtcNow, reason)).Should().Be("invalid_input");
     }
 
     [Fact]
@@ -110,7 +110,7 @@ public class AdminWriteToolsTests : IDisposable
         GateAllows();
         var service = new Mock<IMcpPendingAdminActionService>(MockBehavior.Strict);
 
-        Reason(await Tools(service.Object).ProposeRequestChanges(Guid.NewGuid(), new string('x', 2001))).Should().Be("invalid_input");
+        Reason(await Tools(service.Object).ProposeRequestChanges(Guid.NewGuid(), DateTimeOffset.UtcNow, new string('x', 2001))).Should().Be("invalid_input");
     }
 
     [Fact]
@@ -118,17 +118,17 @@ public class AdminWriteToolsTests : IDisposable
     {
         GateAllows();
         var service = new Mock<IMcpPendingAdminActionService>();
-        service.Setup(s => s.ProposeAsync(It.IsAny<PendingAdminActor>(), It.IsAny<McpPendingAdminActionType>(), It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+        service.Setup(s => s.ProposeAsync(It.IsAny<PendingAdminActor>(), It.IsAny<McpPendingAdminActionType>(), It.IsAny<Guid>(), It.IsAny<DateTime>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(Proposed());
         var tools = Tools(service.Object);
 
         for (var i = 0; i < AdminWriteRateLimits.PerMinute; i++)
         {
-            Reason(await tools.ProposeApproveIssue(Guid.NewGuid())).Should().BeNull($"call {i + 1} is within the limit");
+            Reason(await tools.ProposeApproveIssue(Guid.NewGuid(), DateTimeOffset.UtcNow)).Should().BeNull($"call {i + 1} is within the limit");
         }
 
-        Reason(await tools.ProposeApproveIssue(Guid.NewGuid())).Should().Be("rate_limited");
-        service.Verify(s => s.ProposeAsync(It.IsAny<PendingAdminActor>(), It.IsAny<McpPendingAdminActionType>(), It.IsAny<Guid>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()),
+        Reason(await tools.ProposeApproveIssue(Guid.NewGuid(), DateTimeOffset.UtcNow)).Should().Be("rate_limited");
+        service.Verify(s => s.ProposeAsync(It.IsAny<PendingAdminActor>(), It.IsAny<McpPendingAdminActionType>(), It.IsAny<Guid>(), It.IsAny<DateTime>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()),
             Times.Exactly(AdminWriteRateLimits.PerMinute));
     }
 

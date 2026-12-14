@@ -25,6 +25,9 @@ public sealed class AdminWriteTools(
     IMcpAdminContext adminContext,
     AdminWriteRateLimits rateLimits)
 {
+    private const string ExpectedUpdatedAtHelp =
+        "The issue's updatedAt exactly as get_pending_issue returned it. The proposal is refused if the issue has changed since, so the decision always matches what was read.";
+
     private const string NextStep =
         "Nothing has changed yet. Show the user what will happen and ask whether to go ahead. "
         + "Call confirm_admin_action with this pendingActionId only after the user explicitly says yes in a later message, "
@@ -33,17 +36,18 @@ public sealed class AdminWriteTools(
 
     [McpServerTool(Name = "propose_approve_issue")]
     [Description("Propose approving an issue: publishing it on Civiti and notifying its author. Changes nothing by itself; returns a pendingActionId and a summary for the user to confirm with confirm_admin_action within 5 minutes. "
-        + "Only for issues waiting for review (Submitted or UnderReview). Read the issue with get_pending_issue first; for a re-review, compare it with the approved version. "
+        + "Only for issues waiting for review (Submitted or UnderReview). Read the issue with get_pending_issue first and pass its updatedAt; for a re-review, compare it with the approved version. "
         + "Requires civiti.admin.write scope, the admin role and MCP admin access switched on.")]
     public async Task<object> ProposeApproveIssue(
         [Description("Issue id (uuid).")] Guid issueId,
+        [Description(ExpectedUpdatedAtHelp)] DateTimeOffset expectedUpdatedAt,
         [Description("Optional notes recorded with the approval (max 2000 characters).")] string? notes = null,
         CancellationToken cancellationToken = default)
     {
         var auth = await adminContext.RequireAdminWriteAsync(cancellationToken);
         return !auth.Authorized
             ? auth.ErrorPayload
-            : await ProposeAsync(auth.Context, McpPendingAdminActionType.Approve, issueId,
+            : await ProposeAsync(auth.Context, McpPendingAdminActionType.Approve, issueId, expectedUpdatedAt,
                 new ApproveIssueRequest { AdminNotes = notes }, reason: null, notes, cancellationToken);
     }
 
@@ -52,6 +56,7 @@ public sealed class AdminWriteTools(
         + "Only for issues waiting for review (Submitted or UnderReview). Requires civiti.admin.write scope, the admin role and MCP admin access switched on.")]
     public async Task<object> ProposeRejectIssue(
         [Description("Issue id (uuid).")] Guid issueId,
+        [Description(ExpectedUpdatedAtHelp)] DateTimeOffset expectedUpdatedAt,
         [Description("Why it is rejected, sent to the author (max 2000 characters). Write it in Romanian.")] string reason,
         [Description("Optional internal notes, not sent to the author (max 2000 characters).")] string? internalNotes = null,
         CancellationToken cancellationToken = default)
@@ -59,7 +64,7 @@ public sealed class AdminWriteTools(
         var auth = await adminContext.RequireAdminWriteAsync(cancellationToken);
         return !auth.Authorized
             ? auth.ErrorPayload
-            : await ProposeAsync(auth.Context, McpPendingAdminActionType.Reject, issueId,
+            : await ProposeAsync(auth.Context, McpPendingAdminActionType.Reject, issueId, expectedUpdatedAt,
                 new RejectIssueRequest { Reason = reason, InternalNotes = internalNotes }, reason, internalNotes, cancellationToken);
     }
 
@@ -69,13 +74,14 @@ public sealed class AdminWriteTools(
         + "Requires civiti.admin.write scope, the admin role and MCP admin access switched on.")]
     public async Task<object> ProposeRequestChanges(
         [Description("Issue id (uuid).")] Guid issueId,
+        [Description(ExpectedUpdatedAtHelp)] DateTimeOffset expectedUpdatedAt,
         [Description("The changes the author should make, sent to them (max 2000 characters). Write it in Romanian.")] string requestedChanges,
         CancellationToken cancellationToken = default)
     {
         var auth = await adminContext.RequireAdminWriteAsync(cancellationToken);
         return !auth.Authorized
             ? auth.ErrorPayload
-            : await ProposeAsync(auth.Context, McpPendingAdminActionType.RequestChanges, issueId,
+            : await ProposeAsync(auth.Context, McpPendingAdminActionType.RequestChanges, issueId, expectedUpdatedAt,
                 new RequestChangesRequest { RequestedChanges = requestedChanges }, requestedChanges, notes: null, cancellationToken);
     }
 
@@ -128,6 +134,7 @@ public sealed class AdminWriteTools(
         AdminContext admin,
         McpPendingAdminActionType actionType,
         Guid issueId,
+        DateTimeOffset expectedUpdatedAt,
         object request,
         string? reason,
         string? notes,
@@ -146,7 +153,7 @@ public sealed class AdminWriteTools(
         }
 
         var result = await pendingActions.ProposeAsync(
-            Actor(admin), actionType, issueId, Blank(reason), Blank(notes), cancellationToken);
+            Actor(admin), actionType, issueId, expectedUpdatedAt.UtcDateTime, Blank(reason), Blank(notes), cancellationToken);
 
         return result.Outcome == PendingAdminActionOutcome.Proposed
             ? new { ok = true, pendingActionId = result.Proposal!.PendingActionId, proposal = result.Proposal, nextStep = NextStep }

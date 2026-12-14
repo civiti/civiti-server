@@ -59,6 +59,9 @@ public class McpPendingAdminActionServiceTests : IDisposable
         return await ctx.Issues.AsNoTracking().FirstAsync(i => i.Id == id);
     }
 
+    /// <summary>The issue's updatedAt as get_pending_issue would show it now.</summary>
+    private async Task<DateTime> VersionAsync(Guid issueId) => (await IssueAsync(issueId)).UpdatedAt;
+
     private async Task<McpPendingAdminAction> PendingAsync(Guid id)
     {
         using var ctx = _dbFactory.CreateContext();
@@ -67,7 +70,7 @@ public class McpPendingAdminActionServiceTests : IDisposable
 
     private async Task<Guid> ProposeApprovalAsync(World w)
     {
-        var proposed = await Service().ProposeAsync(w.Admin, McpPendingAdminActionType.Approve, w.Issue.Id, null, "Verificat", default);
+        var proposed = await Service().ProposeAsync(w.Admin, McpPendingAdminActionType.Approve, w.Issue.Id, await VersionAsync(w.Issue.Id), null, "Verificat", default);
         proposed.Outcome.Should().Be(PendingAdminActionOutcome.Proposed);
         return proposed.Proposal!.PendingActionId;
     }
@@ -79,7 +82,7 @@ public class McpPendingAdminActionServiceTests : IDisposable
     {
         var w = await SeedAsync();
 
-        var result = await Service().ProposeAsync(w.Admin, McpPendingAdminActionType.Approve, w.Issue.Id, null, "Verificat", default);
+        var result = await Service().ProposeAsync(w.Admin, McpPendingAdminActionType.Approve, w.Issue.Id, await VersionAsync(w.Issue.Id), null, "Verificat", default);
 
         result.Outcome.Should().Be(PendingAdminActionOutcome.Proposed);
         result.Proposal!.IssueTitle.Should().Be("Groapă pe strada Lungă");
@@ -101,7 +104,7 @@ public class McpPendingAdminActionServiceTests : IDisposable
     {
         var w = await SeedAsync(IssueStatus.Active);
 
-        var result = await Service().ProposeAsync(w.Admin, type, w.Issue.Id, "Motiv", null, default);
+        var result = await Service().ProposeAsync(w.Admin, type, w.Issue.Id, await VersionAsync(w.Issue.Id), "Motiv", null, default);
 
         result.Outcome.Should().Be(PendingAdminActionOutcome.IssueNotReviewable);
     }
@@ -111,10 +114,43 @@ public class McpPendingAdminActionServiceTests : IDisposable
     {
         var w = await SeedAsync(IssueStatus.Active);
 
-        var result = await Service().ProposeAsync(w.Admin, McpPendingAdminActionType.RequestChanges, w.Issue.Id, "O poză mai clară", null, default);
+        var result = await Service().ProposeAsync(w.Admin, McpPendingAdminActionType.RequestChanges, w.Issue.Id, await VersionAsync(w.Issue.Id), "O poză mai clară", null, default);
 
         result.Outcome.Should().Be(PendingAdminActionOutcome.Proposed);
         result.Proposal!.WhatHappens.Should().Contain("off the public site");
+    }
+
+    [Fact]
+    public async Task Propose_OnAVersionOlderThanTheStoredOne_IsRefused_AndRecordsNothing()
+    {
+        // The admin read the issue, then the owner edited it before the proposal. Proposing must
+        // not quietly attach the decision to the newer content.
+        var w = await SeedAsync();
+
+        var result = await Service().ProposeAsync(w.Admin, McpPendingAdminActionType.Approve, w.Issue.Id,
+            w.Issue.UpdatedAt.AddMinutes(-1), null, null, default);
+
+        result.Outcome.Should().Be(PendingAdminActionOutcome.IssueChanged);
+        using var ctx = _dbFactory.CreateContext();
+        (await ctx.McpPendingAdminActions.CountAsync()).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Propose_RequestChanges_WarnsThatResolutionPhotosWillBeDeleted()
+    {
+        var w = await SeedAsync(IssueStatus.Resolved);
+        using (var ctx = _dbFactory.CreateContext())
+        {
+            ctx.IssueResolutionPhotos.AddRange(
+                new IssueResolutionPhoto { Id = Guid.NewGuid(), IssueId = w.Issue.Id, Url = "https://cdn.test/1.jpg", CreatedAt = DateTime.UtcNow },
+                new IssueResolutionPhoto { Id = Guid.NewGuid(), IssueId = w.Issue.Id, Url = "https://cdn.test/2.jpg", CreatedAt = DateTime.UtcNow });
+            await ctx.SaveChangesAsync();
+        }
+
+        var result = await Service().ProposeAsync(w.Admin, McpPendingAdminActionType.RequestChanges, w.Issue.Id,
+            await VersionAsync(w.Issue.Id), "O poză mai clară", null, default);
+
+        result.Proposal!.WhatHappens.Should().Contain("permanently deletes the author's 2 resolution photo(s)");
     }
 
     [Fact]
@@ -122,7 +158,7 @@ public class McpPendingAdminActionServiceTests : IDisposable
     {
         var w = await SeedAsync();
 
-        (await Service().ProposeAsync(w.Admin, McpPendingAdminActionType.Approve, Guid.NewGuid(), null, null, default))
+        (await Service().ProposeAsync(w.Admin, McpPendingAdminActionType.Approve, Guid.NewGuid(), DateTime.UtcNow, null, null, default))
             .Outcome.Should().Be(PendingAdminActionOutcome.IssueNotFound);
     }
 
@@ -138,10 +174,22 @@ public class McpPendingAdminActionServiceTests : IDisposable
             await ctx.SaveChangesAsync();
         }
 
+        Guid live = await ProposeApprovalAsync(w);
+        // Another admin's old proposal is theirs to clear.
+        var othersOld = await Service().ProposeAsync(w.OtherAdmin, McpPendingAdminActionType.Approve, w.Issue.Id, await VersionAsync(w.Issue.Id), null, null, default);
+        using (var ctx = _dbFactory.CreateContext())
+        {
+            var row = await ctx.McpPendingAdminActions.FirstAsync(a => a.Id == othersOld.Proposal!.PendingActionId);
+            row.ExpiresAt = DateTime.UtcNow - McpPendingAdminActionService.Retention - TimeSpan.FromHours(1);
+            await ctx.SaveChangesAsync();
+        }
+
         await ProposeApprovalAsync(w);
 
         using var verify = _dbFactory.CreateContext();
         (await verify.McpPendingAdminActions.AnyAsync(a => a.Id == old)).Should().BeFalse();
+        (await verify.McpPendingAdminActions.AnyAsync(a => a.Id == live)).Should().BeTrue("a live proposal is never housekeeping");
+        (await verify.McpPendingAdminActions.AnyAsync(a => a.Id == othersOld.Proposal!.PendingActionId)).Should().BeTrue();
     }
 
     // ── Confirm ──
@@ -171,7 +219,7 @@ public class McpPendingAdminActionServiceTests : IDisposable
     public async Task Confirm_Reject_SendsTheReasonThroughTheNormalPath()
     {
         var w = await SeedAsync();
-        var proposed = await Service().ProposeAsync(w.Admin, McpPendingAdminActionType.Reject, w.Issue.Id, "Duplicat", "intern", default);
+        var proposed = await Service().ProposeAsync(w.Admin, McpPendingAdminActionType.Reject, w.Issue.Id, await VersionAsync(w.Issue.Id), "Duplicat", "intern", default);
 
         var result = await Service().ConfirmAsync(w.Admin, proposed.Proposal!.PendingActionId);
 
@@ -186,7 +234,7 @@ public class McpPendingAdminActionServiceTests : IDisposable
     public async Task Confirm_RequestChanges_MovesTheIssueToReview()
     {
         var w = await SeedAsync();
-        var proposed = await Service().ProposeAsync(w.Admin, McpPendingAdminActionType.RequestChanges, w.Issue.Id, "O poză mai clară", null, default);
+        var proposed = await Service().ProposeAsync(w.Admin, McpPendingAdminActionType.RequestChanges, w.Issue.Id, await VersionAsync(w.Issue.Id), "O poză mai clară", null, default);
 
         (await Service().ConfirmAsync(w.Admin, proposed.Proposal!.PendingActionId)).Outcome.Should().Be(PendingAdminActionOutcome.Applied);
 
@@ -204,6 +252,7 @@ public class McpPendingAdminActionServiceTests : IDisposable
 
         first.Outcome.Should().Be(PendingAdminActionOutcome.Applied);
         second.Outcome.Should().Be(PendingAdminActionOutcome.AlreadyResolved);
+        second.Message.Should().Contain("applied");
         using var ctx = _dbFactory.CreateContext();
         (await ctx.AdminActions.CountAsync(a => a.IssueId == w.Issue.Id)).Should().Be(1);
     }
@@ -309,8 +358,10 @@ public class McpPendingAdminActionServiceTests : IDisposable
         after.Status.Should().Be(IssueStatus.Submitted);
         after.Title.Should().Be("Conținut schimbat după propunere");
         (await PendingAsync(id)).Outcome.Should().Be("issue_changed");
-        (await Service().ConfirmAsync(w.Admin, id)).Outcome.Should().Be(PendingAdminActionOutcome.AlreadyResolved,
+        var retry = await Service().ConfirmAsync(w.Admin, id);
+        retry.Outcome.Should().Be(PendingAdminActionOutcome.AlreadyResolved,
             "a proposal is used up by its confirm even when the decision did not go through");
+        retry.Message.Should().Contain("did not apply", "a retry must not read as though the decision was made");
     }
 
     [Fact]
@@ -343,7 +394,7 @@ public class McpPendingAdminActionServiceTests : IDisposable
             await ctx.SaveChangesAsync();
         }
 
-        var result = await Service().ProposeAsync(w.Admin, McpPendingAdminActionType.Approve, w.Issue.Id, null, null, default);
+        var result = await Service().ProposeAsync(w.Admin, McpPendingAdminActionType.Approve, w.Issue.Id, await VersionAsync(w.Issue.Id), null, null, default);
 
         result.Proposal!.IsReReview.Should().BeTrue();
         result.Proposal.WhatHappens.Should().Contain("already published");

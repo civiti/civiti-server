@@ -21,7 +21,12 @@ public sealed class McpAdminToolsAttribute : Attribute;
 /// The SDK's own <c>[Authorize]</c> filtering is not used: on a call it throws a JSON-RPC error
 /// instead of the structured <c>{ok: false}</c> result, so it would be a second gate with a
 /// different contract. Here the scope is the only thing checked, with no database read on a list
-/// request. If the caller can't be seen, the tools stay listed, and the gate still refuses them.
+/// request.
+/// </para>
+/// <para>
+/// A null principal is an anonymous caller: the SDK attaches the user to a message only when the
+/// request is authenticated, so that is what <c>/mcp/public</c> looks like. It gets no admin tools.
+/// An admin always arrives authenticated, because <c>/mcp</c> requires it.
 /// </para>
 /// </summary>
 public static class McpAdminToolVisibility
@@ -46,7 +51,7 @@ public static class McpAdminToolVisibility
 
     /// <summary>The tools a caller may see. Public for tests.</summary>
     public static IList<Tool> Visible(IList<Tool> tools, ClaimsPrincipal? user) =>
-        user is null || HasAdminScope(user)
+        user is not null && HasAdminScope(user)
             ? tools
             : tools.Where(tool => !AdminToolNames.Contains(tool.Name)).ToList();
 
