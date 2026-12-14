@@ -4,6 +4,7 @@ using Civiti.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using OpenIddict.Abstractions;
+using OpenIddict.EntityFrameworkCore.Models;
 
 namespace Civiti.Infrastructure.Services.McpAdmin;
 
@@ -53,9 +54,15 @@ public sealed class McpAdminSessionRevoker(
     }
 
     /// <summary>
-    /// Revokes every active admin-scoped session whose user is no longer opted in: the flag is
-    /// off or missing, or the profile is gone or deleted. Reads only the database, so it is safe
-    /// to run when Supabase is unreachable. Returns how many.
+    /// Revokes the admin-capable access of everyone who is not opted in (the flag is off or
+    /// missing, or the profile is gone or deleted): their admin-scoped session rows, and every
+    /// still-valid admin-scoped OpenIddict authorization they hold. Reads only the database, so it
+    /// is safe to run when Supabase is unreachable.
+    /// <para>
+    /// The authorizations are found directly, not through the session rows: a row is kept per user
+    /// and client and its scopes are replaced on each sign-in, so a later citizen-only sign-in
+    /// hides an earlier admin grant that is still valid.
+    /// </para>
     /// </summary>
     public async Task<McpRevocation> RevokeWithoutAdminAccessAsync(CancellationToken cancellationToken)
     {
@@ -67,8 +74,29 @@ public sealed class McpAdminSessionRevoker(
                     && context.McpAdminAccess.Any(a => a.UserProfileId == u.Id && a.Enabled)))
             .ToListAsync(cancellationToken);
 
+        // OpenIddict stores an authorization's scopes as a JSON array of strings.
+        List<string> grantHolders = await context.Set<OpenIddictEntityFrameworkCoreAuthorization>()
+            .AsNoTracking()
+            .Where(a => a.Status == OpenIddictConstants.Statuses.Valid
+                && a.Subject != null
+                && a.Scopes != null
+                && (a.Scopes.Contains("\"civiti.admin.read\"") || a.Scopes.Contains("\"civiti.admin.write\"")))
+            .Select(a => a.Subject!)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
+        List<string> optedIn = await context.UserProfiles
+            .IgnoreQueryFilters()
+            .Where(u => grantHolders.Contains(u.SupabaseUserId)
+                && !u.IsDeleted
+                && context.McpAdminAccess.Any(a => a.UserProfileId == u.Id && a.Enabled))
+            .Select(u => u.SupabaseUserId)
+            .ToListAsync(cancellationToken);
+
         var authorizations = 0;
-        foreach (var supabaseUserId in sessions.Select(s => s.SupabaseUserId).Distinct(StringComparer.Ordinal))
+        foreach (var supabaseUserId in sessions.Select(s => s.SupabaseUserId)
+            .Concat(grantHolders.Except(optedIn, StringComparer.Ordinal))
+            .Distinct(StringComparer.Ordinal))
         {
             authorizations += await RevokeAdminAuthorizationsAsync(supabaseUserId, cancellationToken);
         }

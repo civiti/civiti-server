@@ -1,12 +1,15 @@
+using System.Data.Common;
 using Civiti.Application.Services;
 using Civiti.Domain.Entities;
 using Civiti.Infrastructure.Services.McpAdmin;
 using Civiti.Tests.Helpers;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using OpenIddict.Abstractions;
+using OpenIddict.EntityFrameworkCore.Models;
 
 namespace Civiti.Tests.Services;
 
@@ -87,7 +90,30 @@ public class McpAdminAccessTests : IDisposable
     private McpAdminSessionRevoker Revoker() =>
         new(_dbFactory.CreateContext(), _authorizations.Object, _tokens.Object, NullLogger<McpAdminSessionRevoker>.Instance);
 
-    private McpAdminAccessService Service() => new(_dbFactory.CreateContext(), Revoker());
+    private McpAdminAccessService Service(params IInterceptor[] interceptors) =>
+        new(_dbFactory.CreateContext(interceptors), Revoker());
+
+    private async Task<bool?> StoredAccessAsync(Guid userProfileId)
+    {
+        using var ctx = _dbFactory.CreateContext();
+        return (await ctx.McpAdminAccess.AsNoTracking().FirstOrDefaultAsync(a => a.UserProfileId == userProfileId))?.Enabled;
+    }
+
+    /// <summary>A stored OpenIddict authorization, as the sweep discovers them.</summary>
+    private async Task SeedStoredAuthorizationAsync(string subject, string id, params string[] scopes)
+    {
+        using var ctx = _dbFactory.CreateContext();
+        ctx.Set<OpenIddictEntityFrameworkCoreAuthorization>().Add(new OpenIddictEntityFrameworkCoreAuthorization
+        {
+            Id = id,
+            Subject = subject,
+            Status = OpenIddictConstants.Statuses.Valid,
+            Type = OpenIddictConstants.AuthorizationTypes.AdHoc,
+            Scopes = System.Text.Json.JsonSerializer.Serialize(scopes),
+            CreationDate = DateTime.UtcNow
+        });
+        await ctx.SaveChangesAsync();
+    }
 
     private async Task<UserProfile> SeedUserAsync(bool? access = null, bool deleted = false)
     {
@@ -226,6 +252,38 @@ public class McpAdminAccessTests : IDisposable
         _tokensRevokedByAuthorization.Should().BeEquivalentTo(["auth-linked", "auth-second-chain"]);
     }
 
+    [Fact]
+    public async Task SwitchingOff_WhileAnotherRequestSwitchesOn_StoresOff()
+    {
+        // The other request enables the row after this one started but before it writes. A
+        // tracked load-then-assign would see "false → false", skip the column and leave it on.
+        var actor = await SeedUserAsync(access: true);
+        var target = await SeedUserAsync(access: false);
+        var rival = new RivalWriteInterceptor("UPDATE \"McpAdminAccess\" SET \"Enabled\" = 1", "UPDATE \"McpAdminAccess\"");
+
+        var change = await Service(rival).SetAsync(actor.SupabaseUserId, target.SupabaseUserId, enabled: false);
+
+        rival.RowsChanged.Should().BeGreaterThan(0, "the test means nothing unless the rival really switched it on");
+        change.Enabled.Should().BeFalse();
+        (await StoredAccessAsync(target.Id)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SwitchingOff_WhenAnotherRequestCreatesTheRowFirst_StoresOff()
+    {
+        var actor = await SeedUserAsync(access: true);
+        var target = await SeedUserAsync();
+        var rival = new RivalWriteInterceptor(
+            $"INSERT INTO \"McpAdminAccess\" (\"UserProfileId\", \"Enabled\", \"UpdatedAt\") VALUES ('{target.Id.ToString().ToUpperInvariant()}', 1, '2026-01-01 00:00:00')",
+            "INSERT INTO \"McpAdminAccess\"");
+
+        var change = await Service(rival).SetAsync(actor.SupabaseUserId, target.SupabaseUserId, enabled: false);
+
+        rival.RowsChanged.Should().Be(1, "the test means nothing unless the rival really created the row");
+        change.Outcome.Should().Be(McpAdminAccessChangeOutcome.Success);
+        (await StoredAccessAsync(target.Id)).Should().BeFalse();
+    }
+
     // ── Sweep check ──
 
     [Fact]
@@ -271,6 +329,25 @@ public class McpAdminAccessTests : IDisposable
     }
 
     [Fact]
+    public async Task Sweep_FindsAnAdminGrantHiddenBehindALaterCitizenOnlySessionRow()
+    {
+        // The session row is kept per user and client and its scopes are replaced on each sign-in,
+        // so after a citizen-only sign-in nothing in McpSessions points at the earlier admin grant.
+        var switchedOff = await SeedUserAsync(access: false);
+        var optedIn = await SeedUserAsync(access: true);
+        await SeedSessionAsync(switchedOff.SupabaseUserId, "civiti.read", "civiti.write");
+        await SeedStoredAuthorizationAsync(switchedOff.SupabaseUserId, "older-admin-grant", "civiti.read", "civiti.admin.write");
+        await SeedStoredAuthorizationAsync(optedIn.SupabaseUserId, "opted-in-grant", "civiti.admin.read");
+        SeedGrant(switchedOff.SupabaseUserId, "older-admin-grant", OpenIddictConstants.Statuses.Valid, "civiti.read", "civiti.admin.write");
+        SeedGrant(optedIn.SupabaseUserId, "opted-in-grant", OpenIddictConstants.Statuses.Valid, "civiti.admin.read");
+
+        var revoked = await Revoker().RevokeWithoutAdminAccessAsync(CancellationToken.None);
+
+        revoked.Authorizations.Should().Be(1);
+        _revokedAuthorizationIds.Should().Equal("older-admin-grant");
+    }
+
+    [Fact]
     public async Task Sweep_LeavesAlreadyRevokedSessionsAlone()
     {
         var neverOptedIn = await SeedUserAsync();
@@ -287,5 +364,38 @@ public class McpAdminAccessTests : IDisposable
 
         revoked.Sessions.Should().Be(0);
         (await ReloadAsync(session)).RevokedReason.Should().Be("user_revoked");
+    }
+
+    /// <summary>Runs a competing write immediately before the first command containing <paramref name="trigger"/>.</summary>
+    private sealed class RivalWriteInterceptor(string rivalSql, string trigger) : DbCommandInterceptor
+    {
+        public int? RowsChanged { get; private set; }
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            RunRival(command);
+            return base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            RunRival(command);
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+
+        private void RunRival(DbCommand command)
+        {
+            if (RowsChanged is not null || !command.CommandText.Contains(trigger))
+            {
+                return;
+            }
+
+            using DbCommand rival = command.Connection!.CreateCommand();
+            rival.Transaction = command.Transaction;
+            rival.CommandText = rivalSql;
+            RowsChanged = rival.ExecuteNonQuery();
+        }
     }
 }
