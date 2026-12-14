@@ -287,14 +287,18 @@ public class NotificationOutboxTests : IDisposable
     public async Task Dispatcher_LeasesEachRowFromTheMomentOfItsOwnClaim()
     {
         // A claim's lease starts when that row is claimed, not when the pass started, so a slow
-        // pass can't hand out leases that are already over.
+        // pass can't hand out leases that are already over. The pass is slowed down between
+        // listing the rows and claiming them; a lease taken from the start of the pass would end
+        // that much earlier than one taken at the claim.
+        var slowDown = TimeSpan.FromMilliseconds(1500);
         Guid id = await SeedRowAsync(NotificationOutboxKind.Email, NotificationOutboxPayload.Serialize(Email()));
         var channels = new Channels(capacity: 1);
         channels.Email.Writer.TryWrite(Email()); // full, so the row is released with a back-off
 
-        await Dispatcher(channels).DispatchPendingAsync(Now, CancellationToken.None);
+        await Dispatcher(channels, _dbFactory.CreateContext(new SlowListingInterceptor(slowDown)))
+            .DispatchPendingAsync(Now, CancellationToken.None);
 
-        (await FindAsync(id))!.LockedUntil.Should().BeOnOrAfter(Now + NotificationOutboxDispatcher.RetryBackoff);
+        (await FindAsync(id))!.LockedUntil.Should().BeOnOrAfter(Now + slowDown + NotificationOutboxDispatcher.RetryBackoff);
     }
 
     [Fact]
@@ -394,6 +398,25 @@ public class NotificationOutboxTests : IDisposable
             }
 
             return await base.NonQueryExecutedAsync(command, eventData, result, cancellationToken);
+        }
+    }
+
+    /// <summary>Delays the pass after it has listed the candidate rows.</summary>
+    private sealed class SlowListingInterceptor(TimeSpan delay) : DbCommandInterceptor
+    {
+        private bool _delayed;
+
+        public override async ValueTask<DbDataReader> ReaderExecutedAsync(
+            DbCommand command, CommandExecutedEventData eventData, DbDataReader result,
+            CancellationToken cancellationToken = default)
+        {
+            if (!_delayed && command.CommandText.Contains("FROM \"NotificationOutboxMessages\""))
+            {
+                _delayed = true;
+                await Task.Delay(delay, cancellationToken);
+            }
+
+            return await base.ReaderExecutedAsync(command, eventData, result, cancellationToken);
         }
     }
 }
