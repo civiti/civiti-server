@@ -14,6 +14,11 @@ public static class ScopeClaimExtensions
     ///
     /// In practice OpenIddict.Validation surfaces both. Matching either keeps us tolerant of
     /// future configuration changes upstream and matches what <c>WhoAmITools</c> already does.
+    ///
+    /// Tokens are split on the space character only and compared exactly, never trimmed.
+    /// OpenIddict splits scopes on spaces alone, so a scope like <c>"\tciviti.admin.read"</c>
+    /// is one opaque name to Civiti.Auth's gates; trimming it here would grant an admin scope
+    /// that no gate there had checked.
     /// </summary>
     public static bool HasCivitiScope(this ClaimsPrincipal user, string requiredScope)
     {
@@ -26,7 +31,7 @@ public static class ScopeClaimExtensions
         foreach (var claim in user.FindAll(OpenIddictConstants.Claims.Scope)
             .Concat(user.FindAll(OpenIddictConstants.Claims.Private.Scope)))
         {
-            foreach (var token in claim.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            foreach (var token in claim.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries))
             {
                 if (string.Equals(token, requiredScope, StringComparison.Ordinal))
                 {

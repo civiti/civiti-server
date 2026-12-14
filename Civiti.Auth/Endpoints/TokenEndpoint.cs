@@ -130,7 +130,7 @@ public static class TokenEndpoint
             {
                 principal.SetScopes(filter.Allowed);
                 logger.LogWarning(
-                    "/token refresh: stripped admin scopes [{Stripped}] from sub {Sub} (role now {Role})",
+                    "/token refresh: stripped scopes [{Stripped}] from sub {Sub} (role now {Role})",
                     string.Join(',', filter.Stripped), supabaseUserId, snapshot.Role ?? "(none)");
             }
         }

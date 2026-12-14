@@ -170,7 +170,7 @@ builder.Services.AddAuthentication(AuthEndpointConstants.CookieScheme)
 
 builder.Services.AddSingleton<SupabasePkceStateProtector>();
 builder.Services.AddSingleton<ConsentContextProtector>();
-builder.Services.AddSingleton<AdminApprovalProtector>();
+builder.Services.AddSingleton<FreshApprovalProtector>();
 builder.Services.AddSingleton<SupabaseTokenValidator>();
 builder.Services.AddScoped<SupabaseLoginCompletion>();
 builder.Services.AddScoped<AdminScopeFilter>();
@@ -272,13 +272,14 @@ builder.Services.AddOpenIddict()
         // AdminScopeFilter.FilterAsync, its three call sites, or this option toggle must be
         // reviewed together.
         //
-        // CAUTION 2: IgnoreScopePermissions() bypasses the gate for ALL scopes, not just
-        // admin. AdminScopeFilter only enforces the static AdminScopes set
-        // ({civiti.admin.read, civiti.admin.write}). If a new privileged scope is ever
-        // introduced (e.g. civiti.moderator.write, civiti.billing.read), it must be added to
-        // AdminScopeFilter.AdminScopes at the same time — otherwise DCR clients could request
-        // and receive it without any per-client check, since OpenIddict's gate is bypassed
-        // and AdminScopeFilter wouldn't recognize the scope as needing protection.
+        // CAUTION 2: IgnoreScopePermissions() and DisableScopeValidation() bypass OpenIddict's
+        // checks for ALL scopes, not just admin. AdminScopeFilter therefore also drops every
+        // scope name outside its KnownScopes set, matched exactly: without that, a name such as
+        // "\tciviti.admin.read" passed every gate here as an unknown scope and a consumer that
+        // trimmed it read it as admin (fixed 2026-12). A new scope must be added to
+        // AdminScopeFilter.KnownScopes, and if privileged (e.g. civiti.moderator.write) to
+        // AdminScopeFilter.AdminScopes as well — otherwise it is either dropped or, worse,
+        // granted to DCR clients without any per-client check.
         options.IgnoreScopePermissions();
 
         // RFC 8707: Claude Desktop and other remote MCP clients send

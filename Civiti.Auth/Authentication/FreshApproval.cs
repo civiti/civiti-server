@@ -5,16 +5,17 @@ using Microsoft.AspNetCore.DataProtection;
 namespace Civiti.Auth.Authentication;
 
 /// <summary>
-/// Proof that an admin just approved one specific authorization request on <c>/Consent</c>.
-/// <c>/authorize</c> issues a code carrying a <c>civiti.admin.*</c> scope only against this
-/// marker, never against a remembered <c>McpUserClientPreference</c> row.
+/// Proof that the user just approved one specific authorization request on <c>/Consent</c>.
+/// For the requests <see cref="IsRequired"/> picks out, <c>/authorize</c> issues a code only
+/// against this marker, never against a remembered <c>McpUserClientPreference</c> row.
 ///
-/// Why: the admin clients' ids are public, and <c>claude-ai-admin</c>'s code goes to claude.ai,
-/// which redeems it for whichever Claude account started the flow. Anyone can start that flow
-/// in their own account and send the <c>/authorize</c> link to an admin. With remembered consent
-/// an admin who had approved once would get no page at all, and the code would be issued
-/// silently. Requiring this marker means every admin-scoped code follows the consent page and
-/// its warning, for that exact request.
+/// Why: some client ids are shared by everyone. <c>claude-ai-admin</c> and <c>claude-ai</c> are
+/// public allow-listed ids whose code goes to claude.ai, which redeems it for whichever Claude
+/// account started the flow (<see cref="SharedRelayClientIds"/> lists them all). Anyone can start that flow in their own account and send the
+/// <c>/authorize</c> link to someone else. With remembered consent, a user who had approved that
+/// client once would see no page at all, and the code would be issued silently. Admin scopes
+/// get the same treatment on every client. Requiring this marker means every such code follows
+/// the consent page and its warning, for that exact request.
 ///
 /// The marker travels in a Data-Protection-encrypted, <c>HttpOnly</c> cookie scoped to
 /// <c>/authorize</c>, is valid for two minutes, and is consumed by the first <c>/authorize</c>
@@ -27,7 +28,7 @@ namespace Civiti.Auth.Authentication;
 /// <param name="CodeChallenge">The request's PKCE challenge, which binds the code to one verifier.</param>
 /// <param name="Scopes">The scopes approved, after <c>AdminScopeFilter</c>.</param>
 /// <param name="IssuedAtUnix">Mint time; anything older than two minutes is rejected.</param>
-public sealed record AdminApproval(
+public sealed record FreshApproval(
     string SupabaseUserId,
     string ClientId,
     string RedirectUri,
@@ -38,9 +39,26 @@ public sealed record AdminApproval(
 {
     private const string AdminScopePrefix = "civiti.admin.";
 
+    /// <summary>
+    /// Allow-listed client ids that call back on a vendor's web relay (claude.ai, chatgpt.com),
+    /// so anyone can start a flow under them and forward the link. A test keeps this in step
+    /// with the allow-list. DCR clients aren't listed: each registration gets its own id, so a
+    /// forwarded link for one shows the consent page the first time anyway. Loopback and
+    /// custom-scheme clients aren't either: their code goes to the user's own machine.
+    /// </summary>
+    public static readonly IReadOnlySet<string> SharedRelayClientIds =
+        new HashSet<string>(StringComparer.Ordinal) { "claude-ai", "claude-ai-admin", "chatgpt-connector" };
+
     /// <summary>True when <paramref name="scopes"/> includes any <c>civiti.admin.*</c> scope.</summary>
     public static bool IncludesAdminScope(IEnumerable<string> scopes) =>
         scopes.Any(s => s.StartsWith(AdminScopePrefix, StringComparison.Ordinal));
+
+    /// <summary>
+    /// True when a code for this client and these (already filtered) scopes needs a fresh
+    /// approval rather than remembered consent: any admin scope, or a shared-relay client.
+    /// </summary>
+    public static bool IsRequired(string clientId, IEnumerable<string> scopes) =>
+        SharedRelayClientIds.Contains(clientId) || IncludesAdminScope(scopes);
 
     /// <summary>
     /// True when this approval covers the request now being authorized: same user, client,
@@ -61,9 +79,9 @@ public sealed record AdminApproval(
         && scopes.All(Scopes.Contains);
 }
 
-public sealed class AdminApprovalProtector(IDataProtectionProvider provider)
+public sealed class FreshApprovalProtector(IDataProtectionProvider provider)
 {
-    private const string Purpose = "Civiti.Auth.AdminApproval.v1";
+    private const string Purpose = "Civiti.Auth.FreshApproval.v1";
 
     /// <summary>
     /// Long enough for the redirect from <c>/Consent</c> back to <c>/authorize</c>, short enough
@@ -75,13 +93,13 @@ public sealed class AdminApprovalProtector(IDataProtectionProvider provider)
 
     private readonly IDataProtector _protector = provider.CreateProtector(Purpose);
 
-    public string Protect(AdminApproval approval) => _protector.Protect(JsonSerializer.Serialize(approval));
+    public string Protect(FreshApproval approval) => _protector.Protect(JsonSerializer.Serialize(approval));
 
-    public AdminApproval? Unprotect(string protectedApproval)
+    public FreshApproval? Unprotect(string protectedApproval)
     {
         try
         {
-            var approval = JsonSerializer.Deserialize<AdminApproval>(_protector.Unprotect(protectedApproval));
+            var approval = JsonSerializer.Deserialize<FreshApproval>(_protector.Unprotect(protectedApproval));
             if (approval is null) return null;
 
             var ageSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - approval.IssuedAtUnix;

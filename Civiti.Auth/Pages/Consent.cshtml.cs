@@ -39,7 +39,7 @@ public sealed class ConsentModel(
     IOpenIddictApplicationManager applicationManager,
     AdminScopeFilter adminScopeFilter,
     ConsentContextProtector consentContextProtector,
-    AdminApprovalProtector adminApprovalProtector,
+    FreshApprovalProtector freshApprovalProtector,
     CivitiDbContext dbContext,
     ILogger<ConsentModel> logger) : PageModel
 {
@@ -53,13 +53,16 @@ public sealed class ConsentModel(
 
     public IReadOnlyList<string> StrippedScopes { get; set; } = [];
 
+    /// <summary>True when the approved token would carry an admin scope.</summary>
+    public bool GrantsAdminScopes => FreshApproval.IncludesAdminScope(Scopes.Select(s => s.Name));
+
     /// <summary>
-    /// True when the approved token would carry an admin scope. The page then warns the admin
-    /// to approve only a connection they started themselves: anyone can send an admin an
-    /// /authorize link they began in their own Claude account, and approving it would hand
-    /// that account the admin's access.
+    /// True when this approval covers only this one request (<see cref="FreshApproval.IsRequired"/>).
+    /// The page then warns to approve only a connection the user started themselves: anyone can
+    /// send a link they began in their own Claude account, and approving it would hand that
+    /// account the user's access.
     /// </summary>
-    public bool GrantsAdminScopes => Scopes.Any(s => s.Name.StartsWith("civiti.admin.", StringComparison.Ordinal));
+    public bool RequiresFreshApproval => FreshApproval.IsRequired(ClientId, Scopes.Select(s => s.Name));
 
     // OnGet renders this to a hidden field; the POST handlers check it matches the cookie's
     // nonce. Keeps two simultaneous /authorize flows in the same browser (e.g. two tabs for
@@ -155,11 +158,12 @@ public sealed class ConsentModel(
 
         DeleteContextCookie();
 
-        // /authorize issues an admin-scoped code only against a fresh approval of this exact
-        // request, never against the preference row just stored (AdminApproval explains why).
-        if (AdminApproval.IncludesAdminScope(grantedScopes))
+        // For admin scopes and shared-relay clients, /authorize issues the code only against a
+        // fresh approval of this exact request, never against the preference row just stored
+        // (FreshApproval explains why).
+        if (FreshApproval.IsRequired(ctx.ClientId, grantedScopes))
         {
-            SetAdminApprovalCookie(new AdminApproval(
+            SetFreshApprovalCookie(new FreshApproval(
                 SupabaseUserId: supabaseUserId,
                 ClientId: ctx.ClientId,
                 RedirectUri: ctx.RedirectUri,
@@ -240,11 +244,11 @@ public sealed class ConsentModel(
         return consentContextProtector.Unprotect(protectedCtx);
     }
 
-    private void SetAdminApprovalCookie(AdminApproval approval)
+    private void SetFreshApprovalCookie(FreshApproval approval)
     {
         Response.Cookies.Append(
-            AuthEndpointConstants.AdminApprovalCookie,
-            adminApprovalProtector.Protect(approval),
+            AuthEndpointConstants.FreshApprovalCookie,
+            freshApprovalProtector.Protect(approval),
             new CookieOptions
             {
                 HttpOnly = true,
@@ -253,7 +257,7 @@ public sealed class ConsentModel(
                 SameSite = SameSiteMode.Lax,
                 Secure = Request.IsHttps,
                 Path = AuthEndpointConstants.AuthorizePath,
-                MaxAge = AdminApprovalProtector.MaxAge,
+                MaxAge = FreshApprovalProtector.MaxAge,
             });
     }
 

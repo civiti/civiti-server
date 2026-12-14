@@ -84,7 +84,7 @@ No other `Civiti.Auth` endpoint is rate-limited. The client IP comes from `X-For
 1. **Discovery.** The client follows the `401` to the discovery document, then to `Civiti.Auth`'s OAuth metadata.
 2. **Registration.** The client registers at `POST /register` (Dynamic Client Registration, in `RegisterEndpoint.cs`).
 3. **Sign-in.** `/authorize` sends the user to `/Login`, for Google or email and password through Supabase. `Civiti.Auth` keeps the user's identity and discards the Supabase token.
-4. **Consent.** `/Consent` shows the client, the scopes and a privacy notice. It is all-or-nothing, and the decision is stored per user and client, except that a grant including an admin scope needs approval every time.
+4. **Consent.** `/Consent` shows the client, the scopes and a privacy notice. It is all-or-nothing, and the decision is stored per user and client, except that a grant including an admin scope, or any grant to a shared allow-listed client such as `claude-ai-admin`, needs approval every time.
 5. **Tokens.** The client redeems the code at `/token` with PKCE.
 6. **Calls.** `Civiti.Mcp` checks the JWT against `Civiti.Auth`'s signing keys, with no database call.
 7. **Refresh.** Each refresh re-checks the user against Supabase and rotates the refresh token.
@@ -103,7 +103,7 @@ No other `Civiti.Auth` endpoint is rate-limited. The client IP comes from `X-For
 - At most 10 redirect URIs, and a client name of at most 200 characters.
 - Clients are public, so PKCE is required. They show as "Unverified" on the consent screen.
 
-**Admin scopes.** `AdminScopeFilter` strips `civiti.admin.*` unless the client is allow-listed with admin access (`claude-ai-admin` or `claude-code`) and the user's Supabase role is `admin`. Registered clients never qualify. The admin tools also need the admin role claim and the admin's own MCP admin access switched on, which is read on every call. See [Connecting as an admin](#connecting-as-an-admin).
+**Admin scopes.** `AdminScopeFilter` strips `civiti.admin.*` unless the client is allow-listed with admin access (`claude-ai-admin` or `claude-code`) and the user's Supabase role is `admin`. Registered clients never qualify. It also drops any scope name it doesn't know exactly, and `Civiti.Mcp` compares scope names exactly too. The admin tools also need the admin role claim and the admin's own MCP admin access switched on, which is read on every call. See [Connecting as an admin](#connecting-as-an-admin).
 
 **Revocation.** Clients can call `POST /revoke`, which stops further refreshes. An access token that was already issued keeps working for up to 15 minutes, because `Civiti.Mcp` doesn't ask `Civiti.Auth` about each call. A background job also revokes sessions with admin scopes when the user stops being an admin. Users have no page to see or revoke connections yet.
 

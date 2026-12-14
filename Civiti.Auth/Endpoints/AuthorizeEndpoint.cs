@@ -23,10 +23,11 @@ namespace Civiti.Auth.Endpoints;
 ///    so a user editing form fields can't reroute the consent to a different client. The
 ///    Consent page upserts an <c>McpUserClientPreference</c> row on approve and redirects back
 ///    here using <c>AuthorizeUrl</c> from the cookie, where this path is then satisfied.
-///    <b>Admin scopes are the exception:</b> when the grant includes a <c>civiti.admin.*</c>
-///    scope, the preference row never counts. Approve sets a one-time
-///    <see cref="AdminApproval"/> cookie for this exact request instead, and only that
-///    satisfies this path, so every admin-scoped code follows the consent page and its warning.
+///    <b>The exception:</b> when the grant includes a <c>civiti.admin.*</c> scope, or the client
+///    is a shared-relay id such as <c>claude-ai-admin</c> (<see cref="FreshApproval.IsRequired"/>),
+///    the preference row never counts. Approve sets a one-time <see cref="FreshApproval"/>
+///    cookie for this exact request instead, and only that satisfies this path, so every such
+///    code follows the consent page and its warning.
 /// 3. <b>Cookie session + consent (or scopes don't need consent)</b> — apply
 ///    <see cref="AdminScopeFilter"/>, build the OpenIddict <see cref="ClaimsPrincipal"/>, set
 ///    claim destinations, and SignIn so the OpenIddict middleware emits the auth-code redirect.
@@ -37,7 +38,7 @@ public static class AuthorizeEndpoint
         HttpContext httpContext,
         AdminScopeFilter adminScopeFilter,
         ConsentContextProtector consentContextProtector,
-        AdminApprovalProtector adminApprovalProtector,
+        FreshApprovalProtector freshApprovalProtector,
         CivitiDbContext dbContext,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
@@ -58,7 +59,7 @@ public static class AuthorizeEndpoint
         {
             // Path 1 — no session, send the user to /Login. Login.cshtml handles both
             // email+password and the Google PKCE redirect.
-            var returnUrl = $"{httpContext.Request.Path}{httpContext.Request.QueryString}";
+            var returnUrl = $"{AuthEndpointConstants.AuthorizePath}{httpContext.Request.QueryString}";
             logger.LogInformation("/authorize: no cookie session, redirecting to /Login");
             return Results.Redirect($"/Login?returnUrl={Uri.EscapeDataString(returnUrl)}");
         }
@@ -81,12 +82,13 @@ public static class AuthorizeEndpoint
         var filter = await adminScopeFilter.FilterAsync(clientId, role, requestedScopes, cancellationToken);
         var allowedScopes = filter.Allowed.ToList();
 
-        // A code carrying an admin scope needs the admin's approval of this very request, just
-        // given on /Consent; a remembered McpUserClientPreference row never covers it. The admin
-        // clients' ids are public and claude-ai-admin's code goes to claude.ai, so with remembered
-        // consent a link someone else started would be approved silently (auth-design.md §9).
-        var hasConsent = AdminApproval.IncludesAdminScope(allowedScopes)
-            ? ConsumeAdminApproval(httpContext, adminApprovalProtector, supabaseUserId, clientId, oidcRequest, allowedScopes, logger)
+        // A code carrying an admin scope, or for a shared-relay client id, needs the user's
+        // approval of this very request, just given on /Consent; a remembered
+        // McpUserClientPreference row never covers it. Those ids are public and their code goes
+        // to claude.ai, so with remembered consent a link someone else started would be approved
+        // silently (auth-design.md §7, §9).
+        var hasConsent = FreshApproval.IsRequired(clientId, allowedScopes)
+            ? ConsumeFreshApproval(httpContext, freshApprovalProtector, supabaseUserId, clientId, oidcRequest, allowedScopes, logger)
             : await HasConsentForScopesAsync(dbContext, supabaseUserId, clientId, allowedScopes, cancellationToken);
         if (!hasConsent)
         {
@@ -96,7 +98,10 @@ public static class AuthorizeEndpoint
             // cookie scoped to /Consent rather than as form fields the user can edit. v1b.4(a)
             // hardening: without this, a user could submit /Consent for one (clientId, scopes)
             // tuple while the form rendered another, pre-approving access for a different client.
-            var authorizeUrl = $"{httpContext.Request.Path}{httpContext.Request.QueryString}";
+            // The canonical lowercase path, not Request.Path: routing accepts /Authorize, but the
+            // FreshApproval cookie's Path=/authorize is matched case-sensitively by browsers, so
+            // returning to /Authorize after Approve would loop back to /Consent.
+            var authorizeUrl = $"{AuthEndpointConstants.AuthorizePath}{httpContext.Request.QueryString}";
             var ctx = new ConsentContext(
                 AuthorizeUrl: authorizeUrl,
                 ClientId: clientId,
@@ -169,27 +174,27 @@ public static class AuthorizeEndpoint
     }
 
     /// <summary>
-    /// Reads and always deletes the <see cref="AdminApproval"/> cookie, then reports whether it
+    /// Reads and always deletes the <see cref="FreshApproval"/> cookie, then reports whether it
     /// covers this request. Deleting it on every read keeps it single-use, so it can't approve a
     /// second request, even one that would match.
     /// </summary>
-    private static bool ConsumeAdminApproval(
+    private static bool ConsumeFreshApproval(
         HttpContext httpContext,
-        AdminApprovalProtector protector,
+        FreshApprovalProtector protector,
         string supabaseUserId,
         string clientId,
         OpenIddictRequest oidcRequest,
         IReadOnlyCollection<string> allowedScopes,
         ILogger logger)
     {
-        if (!httpContext.Request.Cookies.TryGetValue(AuthEndpointConstants.AdminApprovalCookie, out var raw)
+        if (!httpContext.Request.Cookies.TryGetValue(AuthEndpointConstants.FreshApprovalCookie, out var raw)
             || string.IsNullOrEmpty(raw))
         {
             return false;
         }
 
         httpContext.Response.Cookies.Delete(
-            AuthEndpointConstants.AdminApprovalCookie,
+            AuthEndpointConstants.FreshApprovalCookie,
             new CookieOptions { Path = AuthEndpointConstants.AuthorizePath });
 
         var approval = protector.Unprotect(raw);
@@ -198,7 +203,7 @@ public static class AuthorizeEndpoint
         if (!covers)
         {
             logger.LogWarning(
-                "/authorize: admin approval cookie present but doesn't cover this request (client {ClientId}); asking for consent again",
+                "/authorize: fresh-approval cookie present but doesn't cover this request (client {ClientId}); asking for consent again",
                 clientId);
         }
         return covers;

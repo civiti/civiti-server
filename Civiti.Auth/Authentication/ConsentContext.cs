@@ -36,7 +36,7 @@ namespace Civiti.Auth.Authentication;
 /// "this POST belongs to this cookie" assertion.
 /// </param>
 /// <param name="CodeChallenge">
-/// The request's PKCE challenge. Copied into the <see cref="AdminApproval"/> that Approve sets
+/// The request's PKCE challenge. Copied into the <see cref="FreshApproval"/> that Approve sets
 /// when the grant includes an admin scope, so the approval only covers this one flow.
 /// </param>
 public sealed record ConsentContext(

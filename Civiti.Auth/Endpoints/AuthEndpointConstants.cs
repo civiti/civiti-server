@@ -48,16 +48,16 @@ internal static class AuthEndpointConstants
 
     /// <summary>
     /// The authorization endpoint's path, as mapped in <c>Program.cs</c>. Also the Path of
-    /// <see cref="AdminApprovalCookie"/>.
+    /// <see cref="FreshApprovalCookie"/>.
     /// </summary>
     public const string AuthorizePath = "/authorize";
 
     /// <summary>
-    /// Cookie carrying the Data-Protection-encrypted <c>AdminApproval</c> that <c>/Consent</c>
+    /// Cookie carrying the Data-Protection-encrypted <c>FreshApproval</c> that <c>/Consent</c>
     /// sets on Approve when the grant includes an admin scope, and that the next
     /// <c>/authorize</c> request consumes. Scoped to <see cref="AuthorizePath"/>.
     /// </summary>
-    public const string AdminApprovalCookie = "civiti_auth_admin_approval";
+    public const string FreshApprovalCookie = "civiti_auth_fresh_approval";
 
     /// <summary>
     /// Env var holding the canonical scheme+host this Civiti.Auth deploy answers on (e.g.

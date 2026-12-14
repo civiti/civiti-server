@@ -7,6 +7,22 @@ namespace Civiti.Tests.Mcp.Authorization;
 
 public class ScopeClaimExtensionsTests
 {
+    [Theory]
+    [InlineData("\tciviti.admin.read")]
+    [InlineData("civiti.admin.read\u00a0")]
+    [InlineData("civiti.read \tciviti.admin.read")]
+    [InlineData("civiti.read civiti.admin.read\r")]
+    public void HasCivitiScope_NeverTrims_SoASmuggledAdminScopeIsNotAnAdminScope(string scopeClaim)
+    {
+        // Civiti.Auth's gates see "\tciviti.admin.read" as one unknown name (OpenIddict splits on
+        // spaces only); reading it here as civiti.admin.read would grant an unchecked admin scope.
+        var standard = PrincipalWith((OpenIddictConstants.Claims.Scope, scopeClaim));
+        var oiScp = PrincipalWith((OpenIddictConstants.Claims.Private.Scope, scopeClaim));
+
+        standard.HasCivitiScope("civiti.admin.read").Should().BeFalse();
+        oiScp.HasCivitiScope("civiti.admin.read").Should().BeFalse();
+    }
+
     [Fact]
     public void HasCivitiScope_AnonymousPrincipal_ReturnsFalse()
     {

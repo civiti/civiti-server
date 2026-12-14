@@ -30,7 +30,7 @@ namespace Civiti.Tests.Auth;
 /// started in someone else's Claude account, would be approved silently for an admin who had
 /// approved the admin connector before.
 /// </summary>
-public sealed class AdminApprovalFlowTests : IDisposable
+public sealed class FreshApprovalFlowTests : IDisposable
 {
     private const string AdminSub = "admin-sub";
     private const string ClientId = "claude-ai-admin";
@@ -41,22 +41,23 @@ public sealed class AdminApprovalFlowTests : IDisposable
     private readonly TestDbContextFactory _db = new();
     private readonly IDataProtectionProvider _dataProtection = new EphemeralDataProtectionProvider();
     private readonly ConsentContextProtector _consentProtector;
-    private readonly AdminApprovalProtector _approvalProtector;
+    private readonly FreshApprovalProtector _approvalProtector;
     private readonly AdminScopeFilter _filter;
 
-    public AdminApprovalFlowTests()
+    public FreshApprovalFlowTests()
     {
         _consentProtector = new ConsentContextProtector(_dataProtection);
-        _approvalProtector = new AdminApprovalProtector(_dataProtection);
+        _approvalProtector = new FreshApprovalProtector(_dataProtection);
 
-        var app = new object();
+        // claude-ai-admin is flagged for admin scopes; claude-ai and the DCR client aren't.
         var manager = new Mock<IOpenIddictApplicationManager>();
-        manager.Setup(m => m.FindByClientIdAsync(ClientId, It.IsAny<CancellationToken>()))
-            .Returns(new ValueTask<object?>(app));
-        manager.Setup(m => m.GetPropertiesAsync(app, It.IsAny<CancellationToken>()))
-            .Returns(new ValueTask<ImmutableDictionary<string, JsonElement>>(
-                ImmutableDictionary<string, JsonElement>.Empty
-                    .Add("civiti.allows_admin_scopes", JsonDocument.Parse("true").RootElement)));
+        manager.Setup(m => m.FindByClientIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns((string id, CancellationToken _) => new ValueTask<object?>(id));
+        manager.Setup(m => m.GetPropertiesAsync(It.IsAny<object>(), It.IsAny<CancellationToken>()))
+            .Returns((object app, CancellationToken _) => new ValueTask<ImmutableDictionary<string, JsonElement>>(
+                ImmutableDictionary<string, JsonElement>.Empty.Add(
+                    "civiti.allows_admin_scopes",
+                    JsonDocument.Parse((string)app == ClientId ? "true" : "false").RootElement)));
         _filter = new AdminScopeFilter(manager.Object, NullLogger<AdminScopeFilter>.Instance);
     }
 
@@ -70,9 +71,11 @@ public sealed class AdminApprovalFlowTests : IDisposable
         new Claim(ClaimTypes.Role, role),
     ], AuthEndpointConstants.CookieScheme));
 
-    private static OpenIddictRequest Request(string state, string challenge, string scope) => new()
+    private const string DcrClientId = "dcr-registered-client";
+
+    private static OpenIddictRequest Request(string state, string challenge, string scope, string clientId = ClientId) => new()
     {
-        ClientId = ClientId,
+        ClientId = clientId,
         RedirectUri = Callback,
         ResponseType = "code",
         State = state,
@@ -81,7 +84,7 @@ public sealed class AdminApprovalFlowTests : IDisposable
         Scope = scope
     };
 
-    private static HttpContext AuthorizeContext(OpenIddictRequest request, string? cookieHeader, string role = "admin")
+    private static HttpContext AuthorizeContext(OpenIddictRequest request, string? cookieHeader, string role = "admin", string path = "/authorize")
     {
         var ticket = new AuthenticationTicket(SessionUser(role), AuthEndpointConstants.CookieScheme);
         var auth = new Mock<IAuthenticationService>();
@@ -92,8 +95,8 @@ public sealed class AdminApprovalFlowTests : IDisposable
         {
             RequestServices = new ServiceCollection().AddSingleton(auth.Object).BuildServiceProvider()
         };
-        context.Request.Path = AuthEndpointConstants.AuthorizePath;
-        context.Request.QueryString = new QueryString($"?client_id={ClientId}&state={request.State}");
+        context.Request.Path = path;
+        context.Request.QueryString = new QueryString($"?client_id={request.ClientId}&state={request.State}");
         if (cookieHeader is not null)
         {
             context.Request.Headers.Cookie = cookieHeader;
@@ -106,9 +109,9 @@ public sealed class AdminApprovalFlowTests : IDisposable
     }
 
     private async Task<(IResult Result, HttpContext Context)> AuthorizeAsync(
-        OpenIddictRequest request, string? cookieHeader = null, string role = "admin")
+        OpenIddictRequest request, string? cookieHeader = null, string role = "admin", string path = "/authorize")
     {
-        var context = AuthorizeContext(request, cookieHeader, role);
+        var context = AuthorizeContext(request, cookieHeader, role, path);
         await using var db = _db.CreateContext();
         var result = await AuthorizeEndpoint.HandleAsync(
             context, _filter, _consentProtector, _approvalProtector, db, NullLoggerFactory.Instance, CancellationToken.None);
@@ -145,14 +148,16 @@ public sealed class AdminApprovalFlowTests : IDisposable
         return context;
     }
 
-    private async Task RememberConsentAsync(params string[] scopes)
+    private Task RememberConsentAsync(params string[] scopes) => RememberConsentForAsync(ClientId, scopes);
+
+    private async Task RememberConsentForAsync(string clientId, params string[] scopes)
     {
         await using var db = _db.CreateContext();
         db.McpUserClientPreferences.Add(new McpUserClientPreference
         {
             Id = Guid.NewGuid(),
             SupabaseUserId = AdminSub,
-            ClientId = ClientId,
+            ClientId = clientId,
             ScopesGranted = scopes.ToList(),
             CreatedAt = DateTime.UtcNow,
             UpdatedAt = DateTime.UtcNow
@@ -181,13 +186,42 @@ public sealed class AdminApprovalFlowTests : IDisposable
     }
 
     [Fact]
-    public async Task RememberedConsent_StillCoversCitizenScopes()
+    public async Task RememberedConsent_StillCoversCitizenScopes_OnADcrClient()
     {
-        await RememberConsentAsync(AllFour);
+        await RememberConsentForAsync(DcrClientId, "civiti.read", "civiti.write");
 
-        var (result, _) = await AuthorizeAsync(Request("s", "c", "civiti.read civiti.write"));
+        var (result, _) = await AuthorizeAsync(Request("s", "c", "civiti.read civiti.write", DcrClientId));
 
         ShouldIssueCode(result, "civiti.read", "civiti.write");
+    }
+
+    [Theory]
+    [InlineData("claude-ai-admin")]
+    [InlineData("claude-ai")]
+    public async Task RememberedConsent_NeverCoversASharedRelayClient_EvenForCitizenScopes(string clientId)
+    {
+        // A forwarded claude-ai-admin link with the admin scopes taken out must still show the
+        // page: its code goes to whoever started the flow, citizen access included.
+        await RememberConsentForAsync(clientId, AllFour);
+
+        var (result, _) = await AuthorizeAsync(Request("attacker-state", "attacker-challenge", "civiti.read civiti.write", clientId));
+
+        ShouldGoToConsent(result);
+    }
+
+    [Fact]
+    public async Task ApprovingCitizenScopesOnASharedRelayClient_IssuesTheCodeForThatRequestOnly()
+    {
+        var request = Request("s", "c", "civiti.read civiti.write");
+        var (first, firstContext) = await AuthorizeAsync(request);
+        ShouldGoToConsent(first);
+
+        var approval = SetCookie(await ApproveAsync(SetCookie(firstContext, AuthEndpointConstants.ConsentContextCookie)!),
+            AuthEndpointConstants.FreshApprovalCookie);
+        approval.Should().NotBeNull();
+
+        ShouldIssueCode((await AuthorizeAsync(request, approval)).Result, "civiti.read", "civiti.write");
+        ShouldGoToConsent((await AuthorizeAsync(Request("other", "other", "civiti.read civiti.write"))).Result);
     }
 
     [Fact]
@@ -203,7 +237,7 @@ public sealed class AdminApprovalFlowTests : IDisposable
 
         // 2. Approve → the one-time admin approval cookie, scoped to /authorize.
         var approveContext = await ApproveAsync(consentCookie!);
-        var approval = SetCookie(approveContext, AuthEndpointConstants.AdminApprovalCookie);
+        var approval = SetCookie(approveContext, AuthEndpointConstants.FreshApprovalCookie);
         approval.Should().NotBeNull();
         approveContext.Response.Headers.SetCookie.ToString().Should().Contain("path=/authorize")
             .And.Contain("httponly").And.Contain("samesite=lax");
@@ -211,7 +245,7 @@ public sealed class AdminApprovalFlowTests : IDisposable
         // 3. Back at /authorize with it → the code, admin scopes included; the cookie is consumed.
         var (second, secondContext) = await AuthorizeAsync(request, approval);
         ShouldIssueCode(second, AllFour);
-        DeletesCookie(secondContext, AuthEndpointConstants.AdminApprovalCookie).Should().BeTrue();
+        DeletesCookie(secondContext, AuthEndpointConstants.FreshApprovalCookie).Should().BeTrue();
 
         // 4. Replaying the same cookie (a browser that ignored the delete) gets nothing more:
         //    the preference row stored on Approve doesn't count for admin scopes.
@@ -230,20 +264,20 @@ public sealed class AdminApprovalFlowTests : IDisposable
         var (first, firstContext) = await AuthorizeAsync(approved);
         ShouldGoToConsent(first);
         var approval = SetCookie(await ApproveAsync(SetCookie(firstContext, AuthEndpointConstants.ConsentContextCookie)!),
-            AuthEndpointConstants.AdminApprovalCookie);
+            AuthEndpointConstants.FreshApprovalCookie);
 
         var (result, context) = await AuthorizeAsync(Request(state, challenge, string.Join(' ', AllFour)), approval);
 
         ShouldGoToConsent(result);
-        DeletesCookie(context, AuthEndpointConstants.AdminApprovalCookie).Should().BeTrue();
+        DeletesCookie(context, AuthEndpointConstants.FreshApprovalCookie).Should().BeTrue();
     }
 
     [Fact]
     public async Task AnApproval_DoesNotCoverAnotherUser()
     {
         var request = Request("admin-state", "admin-challenge", string.Join(' ', AllFour));
-        var cookie = $"{AuthEndpointConstants.AdminApprovalCookie}=" + Uri.EscapeDataString(_approvalProtector.Protect(
-            new AdminApproval("someone-else", ClientId, Callback, "admin-state", "admin-challenge", AllFour,
+        var cookie = $"{AuthEndpointConstants.FreshApprovalCookie}=" + Uri.EscapeDataString(_approvalProtector.Protect(
+            new FreshApproval("someone-else", ClientId, Callback, "admin-state", "admin-challenge", AllFour,
                 DateTimeOffset.UtcNow.ToUnixTimeSeconds())));
 
         var (result, _) = await AuthorizeAsync(request, cookie);
@@ -255,9 +289,9 @@ public sealed class AdminApprovalFlowTests : IDisposable
     public async Task AnExpiredApproval_IsRejected()
     {
         var request = Request("admin-state", "admin-challenge", string.Join(' ', AllFour));
-        var stale = DateTimeOffset.UtcNow.Add(-AdminApprovalProtector.MaxAge).AddSeconds(-30).ToUnixTimeSeconds();
-        var cookie = $"{AuthEndpointConstants.AdminApprovalCookie}=" + Uri.EscapeDataString(_approvalProtector.Protect(
-            new AdminApproval(AdminSub, ClientId, Callback, "admin-state", "admin-challenge", AllFour, stale)));
+        var stale = DateTimeOffset.UtcNow.Add(-FreshApprovalProtector.MaxAge).AddSeconds(-30).ToUnixTimeSeconds();
+        var cookie = $"{AuthEndpointConstants.FreshApprovalCookie}=" + Uri.EscapeDataString(_approvalProtector.Protect(
+            new FreshApproval(AdminSub, ClientId, Callback, "admin-state", "admin-challenge", AllFour, stale)));
 
         var (result, _) = await AuthorizeAsync(request, cookie);
 
@@ -269,30 +303,73 @@ public sealed class AdminApprovalFlowTests : IDisposable
     {
         var request = Request("admin-state", "admin-challenge", string.Join(' ', AllFour));
 
-        var (result, _) = await AuthorizeAsync(request, $"{AuthEndpointConstants.AdminApprovalCookie}=not-a-protected-payload");
+        var (result, _) = await AuthorizeAsync(request, $"{AuthEndpointConstants.FreshApprovalCookie}=not-a-protected-payload");
 
         ShouldGoToConsent(result);
     }
 
     [Fact]
-    public async Task ApprovingCitizenScopesOnly_SetsNoAdminApproval()
+    public async Task ApprovingCitizenScopesOnADcrClient_SetsNoFreshApproval()
     {
-        var (first, firstContext) = await AuthorizeAsync(Request("s", "c", "civiti.read civiti.write"));
+        var (first, firstContext) = await AuthorizeAsync(Request("s", "c", "civiti.read civiti.write", DcrClientId));
         ShouldGoToConsent(first);
 
         var approveContext = await ApproveAsync(SetCookie(firstContext, AuthEndpointConstants.ConsentContextCookie)!);
 
-        SetCookie(approveContext, AuthEndpointConstants.AdminApprovalCookie).Should().BeNull();
+        SetCookie(approveContext, AuthEndpointConstants.FreshApprovalCookie).Should().BeNull();
     }
 
     [Fact]
     public async Task ANonAdmin_IsNeverAskedForAdminScopes()
     {
         // AdminScopeFilter strips them first, so the remembered citizen consent applies.
-        await RememberConsentAsync("civiti.read", "civiti.write");
+        await RememberConsentForAsync(DcrClientId, "civiti.read", "civiti.write");
 
-        var (result, _) = await AuthorizeAsync(Request("s", "c", string.Join(' ', AllFour)), role: "user");
+        var (result, _) = await AuthorizeAsync(Request("s", "c", string.Join(' ', AllFour), DcrClientId), role: "user");
 
         ShouldIssueCode(result, "civiti.read", "civiti.write");
+    }
+
+    [Theory]
+    [InlineData("\tciviti.admin.read")]
+    [InlineData("civiti.admin.read\u00a0")]
+    [InlineData("\u3000civiti.admin.write")]
+    [InlineData("CIVITI.ADMIN.READ")]
+    [InlineData("civiti.admin.*")]
+    public async Task ASmuggledAdminScope_IsDroppedBeforeAnyGate(string smuggled)
+    {
+        // OpenIddict splits scopes on spaces only, so "\tciviti.admin.read" arrives as one name.
+        // It must not reach the token, where a trimming reader would take it for an admin scope.
+        await RememberConsentForAsync(DcrClientId, "civiti.read", "civiti.write", smuggled);
+
+        var (result, _) = await AuthorizeAsync(Request("s", "c", $"civiti.read civiti.write {smuggled}", DcrClientId));
+
+        ShouldIssueCode(result, "civiti.read", "civiti.write");
+    }
+
+    [Fact]
+    public async Task ASmuggledAdminScope_OnTheAdminClient_StillGetsTheAdminConsentPage()
+    {
+        var request = Request("s", "c", "civiti.read civiti.write \tciviti.admin.read civiti.admin.write");
+
+        var (first, firstContext) = await AuthorizeAsync(request);
+        ShouldGoToConsent(first);
+
+        var ctx = _consentProtector.Unprotect(Uri.UnescapeDataString(
+            SetCookie(firstContext, AuthEndpointConstants.ConsentContextCookie)!.Split('=', 2)[1]))!;
+        ctx.AllowedScopes.Should().BeEquivalentTo("civiti.read", "civiti.write", "civiti.admin.write");
+    }
+
+    [Fact]
+    public async Task AMixedCaseAuthorizePath_ReturnsToTheLowercasePathTheApprovalCookieIsScopedTo()
+    {
+        var request = Request("s", "c", string.Join(' ', AllFour));
+
+        var (first, firstContext) = await AuthorizeAsync(request, path: "/Authorize");
+        ShouldGoToConsent(first);
+
+        var ctx = _consentProtector.Unprotect(Uri.UnescapeDataString(
+            SetCookie(firstContext, AuthEndpointConstants.ConsentContextCookie)!.Split('=', 2)[1]))!;
+        ctx.AuthorizeUrl.Should().StartWith(AuthEndpointConstants.AuthorizePath + "?");
     }
 }

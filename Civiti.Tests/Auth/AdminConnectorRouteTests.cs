@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Security.Claims;
 using System.Text.Json;
+using Civiti.Auth.Authentication;
 using Civiti.Auth.Endpoints;
 using Civiti.Auth.Pages;
 using Civiti.Auth.Startup;
@@ -83,6 +84,19 @@ public class AdminConnectorRouteTests
         desktop.Permissions.Should().NotContain(p => p.StartsWith(OpenIddictConstants.Permissions.Prefixes.Scope + "civiti.admin."));
     }
 
+    [Fact]
+    public async Task Seed_EveryClientOnAWebRelay_IsASharedRelayClientNeedingFreshApproval()
+    {
+        // A seeded id on a shared web callback can be used by anyone, so remembered consent must
+        // never cover it (FreshApproval). Adding such a client without listing it would reopen
+        // the forwarded-link hole.
+        var relay = (await SeedAsync()).Values
+            .Where(d => d.RedirectUris.Any(u => u.Scheme == Uri.UriSchemeHttps))
+            .Select(d => d.ClientId);
+
+        FreshApproval.SharedRelayClientIds.Should().BeEquivalentTo(relay);
+    }
+
     // ── AdminScopeFilter over the seeded clients ──────────────────────────────────────
 
     private static async Task<AdminScopeFilter> FilterOverSeedAsync(params OpenIddictApplicationDescriptor[] extra)
@@ -127,6 +141,23 @@ public class AdminConnectorRouteTests
 
         result.Allowed.Should().BeEquivalentTo("civiti.read", "civiti.write");
         result.Stripped.Should().BeEquivalentTo("civiti.admin.read", "civiti.admin.write");
+    }
+
+    [Theory]
+    [InlineData("\tciviti.admin.read")]
+    [InlineData("civiti.admin.read\u00a0")]
+    [InlineData(" civiti.admin.write\r")]
+    [InlineData("CIVITI.ADMIN.READ")]
+    [InlineData("civiti.admin.*")]
+    [InlineData("profile")]
+    public async Task Filter_DropsEveryScopeNameItDoesNotKnowExactly(string unknown)
+    {
+        var filter = await FilterOverSeedAsync();
+
+        var result = await filter.FilterAsync("claude-ai-admin", "admin", ["civiti.read", unknown, "offline_access"], CancellationToken.None);
+
+        result.Allowed.Should().BeEquivalentTo("civiti.read", "offline_access");
+        result.Stripped.Should().Equal(unknown);
     }
 
     // ── /authorize and /token redirect validation for claude-code on localhost ─────────
@@ -286,16 +317,21 @@ public class AdminConnectorRouteTests
     // ── Consent page warning ───────────────────────────────────────────────────────────
 
     [Theory]
-    [InlineData(new[] { "civiti.read", "civiti.write", "civiti.admin.read" }, true)]
-    [InlineData(new[] { "civiti.admin.write" }, true)]
-    [InlineData(new[] { "civiti.read", "civiti.write", "offline_access" }, false)]
-    public void Consent_WarnsWhenTheGrantIncludesAnAdminScope(string[] scopes, bool expected)
+    [InlineData("dcr-client", new[] { "civiti.read", "civiti.write", "civiti.admin.read" }, true, true)]
+    [InlineData("claude-code", new[] { "civiti.admin.write" }, true, true)]
+    [InlineData("claude-ai-admin", new[] { "civiti.read", "civiti.write" }, false, true)]
+    [InlineData("claude-ai", new[] { "civiti.read", "civiti.write" }, false, true)]
+    [InlineData("dcr-client", new[] { "civiti.read", "civiti.write", "offline_access" }, false, false)]
+    public void Consent_WarnsWhenTheApprovalCoversOnlyThisRequest(
+        string clientId, string[] scopes, bool grantsAdmin, bool warns)
     {
         var model = new ConsentModel(null!, null!, null!, null!, null!, null!)
         {
+            ClientId = clientId,
             Scopes = scopes.Select(ConsentModel.ScopeDescriptor.For).ToList()
         };
 
-        model.GrantsAdminScopes.Should().Be(expected);
+        model.GrantsAdminScopes.Should().Be(grantsAdmin);
+        model.RequiresFreshApproval.Should().Be(warns);
     }
 }

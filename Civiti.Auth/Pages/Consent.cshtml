@@ -40,10 +40,13 @@
         }
     </ul>
 
-    @if (Model.GrantsAdminScopes)
+    @if (Model.RequiresFreshApproval)
     {
         <p class="error" role="alert">
-            <strong>This grants admin moderation access to your Civiti account.</strong>
+            @if (Model.GrantsAdminScopes)
+            {
+                <strong>This grants admin moderation access to your Civiti account.</strong>
+            }
             Approve only if you started this connection yourself, just now, from your own
             Claude account. If someone sent you this link, choose Deny.
         </p>
