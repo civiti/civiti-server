@@ -249,8 +249,15 @@ accepted, or vice-versa" is structural rather than a review-time promise, and
 `IssueContentRequestParityTests` fails loudly if the two ever diverge.
 
 Photo-URL and authority rules live in the shared writers (`IssuePhotoWriter`,
-`IssueAuthorityWriter`) rather than on the DTOs, because the MCP tools call the services directly
-and never pass through HTTP model validation — a DTO-only rule would simply not run for them.
+`IssueAuthorityWriter`) rather than on the DTOs, because the services can be called without HTTP
+model validation, and a DTO-only rule would not run on those paths. The MCP tools that write issue
+content (`create_issue`, `update_issue`) do run the DTOs' annotations themselves, through
+`ToolInputValidator`, but the writers remain the backstop for every caller.
+
+The MCP `update_issue` tool takes only the fields that change and builds the full request from the
+stored issue with `UpdateIssueRequest.FromCurrent`, passing the caller's `expectedUpdatedAt`
+through unchanged. It refuses a call that would change nothing, because saving would still send
+the issue back for approval.
 
 ## Content moderation
 

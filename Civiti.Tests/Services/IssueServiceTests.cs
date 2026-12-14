@@ -585,6 +585,27 @@ public class IssueServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task GetUserIssues_Should_Return_Each_Issues_UpdatedAt()
+    {
+        // The owner's concurrency token for an edit. It used to be left unmapped, so the list
+        // reported 0001-01-01 and anything editing from the list sent a token that never matched.
+        var user = TestDataBuilder.CreateUser();
+        var issue = TestDataBuilder.CreateIssue(userId: user.Id, status: IssueStatus.Submitted);
+        issue.UpdatedAt = new DateTime(2026, 12, 14, 11, 42, 52, DateTimeKind.Utc);
+        using (var ctx = _dbFactory.CreateContext())
+        {
+            ctx.UserProfiles.Add(user);
+            ctx.Issues.Add(issue);
+            await ctx.SaveChangesAsync();
+        }
+
+        var result = await CreateService().GetUserIssuesAsync(user.SupabaseUserId,
+            new GetUserIssuesRequest { Page = 1, PageSize = 10 });
+
+        result.Items.Single().UpdatedAt.Should().Be(issue.UpdatedAt);
+    }
+
+    [Fact]
     public async Task GetUserIssues_Should_Filter_By_Status()
     {
         var user = TestDataBuilder.CreateUser();

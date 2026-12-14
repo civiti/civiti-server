@@ -38,6 +38,7 @@ public class CivitiDbContext(DbContextOptions<CivitiDbContext> options)
     public DbSet<IssueApprovedSnapshot> IssueApprovedSnapshots { get; set; } = null!;
     public DbSet<McpSession> McpSessions { get; set; } = null!;
     public DbSet<McpUserClientPreference> McpUserClientPreferences { get; set; } = null!;
+    public DbSet<NotificationOutboxMessage> NotificationOutboxMessages { get; set; } = null!;
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -69,6 +70,7 @@ public class CivitiDbContext(DbContextOptions<CivitiDbContext> options)
         modelBuilder.ApplyConfiguration(new IssueApprovedSnapshotConfiguration());
         modelBuilder.ApplyConfiguration(new McpSessionConfiguration());
         modelBuilder.ApplyConfiguration(new McpUserClientPreferenceConfiguration());
+        modelBuilder.ApplyConfiguration(new NotificationOutboxMessageConfiguration());
 
         // Register OpenIddict's default EF entity set (applications, authorizations, scopes,
         // tokens). Matches architecture.md §3: all OAuth state lives on the shared DbContext,

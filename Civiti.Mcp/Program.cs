@@ -15,6 +15,7 @@ using Civiti.Infrastructure.Services.AdminNotify;
 using Civiti.Infrastructure.Services.Claude;
 using Civiti.Infrastructure.Services.Email;
 using Civiti.Infrastructure.Services.Moderation;
+using Civiti.Infrastructure.Services.NotificationOutbox;
 using Civiti.Infrastructure.Services.Supabase;
 using Civiti.Mcp.Authorization;
 using Civiti.Mcp.Serialization;
@@ -124,37 +125,53 @@ builder.Services.AddCors(options =>
         .WithExposedHeaders("WWW-Authenticate", "MCP-Session-Id"));
 });
 
-// Channel writers required by the service graph (NotificationService, AdminNotifier).
-// No consumers are registered in this host — per architecture.md §3, email/push/admin-notify
-// background services run only in Civiti.Api. DropWrite keeps any stray producer from blocking
-// if the buffer ever fills; the public tools don't exercise these paths today.
+// Channels required by the service graph (NotificationService, AdminNotifier). Delivery runs
+// only in Civiti.Api (architecture.md §3), so this host does not send anything itself:
+// NotificationOutboxRelay drains all three channels into the NotificationOutboxMessages table,
+// and Civiti.Api's NotificationOutboxDispatcherService hands each row to its own senders.
+// Without the relay, notifications raised by tool calls (owner edits, status changes) were
+// written to channels nobody read and silently lost.
+//
+// Wait mode, as in Civiti.Api: nothing calls WriteAsync, so it never blocks; it only makes
+// TryWrite return false on overflow, which the producers log. DropWrite would report success and
+// drop the message. Capacities match Civiti.Api's, so a long relay stall (database down) buffers
+// as much here as a stalled sender does there.
 var emailChannel = Channel.CreateBounded<EmailNotification>(
-    new BoundedChannelOptions(1_000) { FullMode = BoundedChannelFullMode.DropWrite });
+    new BoundedChannelOptions(10_000) { FullMode = BoundedChannelFullMode.Wait });
 builder.Services.AddSingleton(emailChannel.Reader);
 builder.Services.AddSingleton(emailChannel.Writer);
 
 var pushChannel = Channel.CreateBounded<PushNotificationMessage>(
-    new BoundedChannelOptions(1_000) { FullMode = BoundedChannelFullMode.DropWrite });
+    new BoundedChannelOptions(10_000) { FullMode = BoundedChannelFullMode.Wait });
 builder.Services.AddSingleton(pushChannel.Reader);
 builder.Services.AddSingleton(pushChannel.Writer);
 
 var adminNotifyChannel = Channel.CreateBounded<AdminNotifyRequest>(
-    new BoundedChannelOptions(1_000) { FullMode = BoundedChannelFullMode.DropWrite });
+    new BoundedChannelOptions(1_000) { FullMode = BoundedChannelFullMode.Wait });
 builder.Services.AddSingleton(adminNotifyChannel.Reader);
 builder.Services.AddSingleton(adminNotifyChannel.Writer);
+builder.Services.AddHostedService<NotificationOutboxRelay>();
 
-// Minimal config singletons the service graph needs. Values are defaults — the Mcp host doesn't
-// send mail or poke Supabase on the public path.
+// Config singletons the service graph needs. This host sends no mail itself (no API key here),
+// but the emails it renders are delivered by Civiti.Api through the outbox, so the links in them
+// must point where Civiti.Api's own emails point: same variables, same order, same default.
 builder.Services.AddSingleton(new ResendConfiguration
 {
     ApiKey = string.Empty,
     FromEmail = "Civiti <noreply@civiti.ro>",
-    FrontendBaseUrl = "https://civiti.ro",
+    FrontendBaseUrl = Environment.GetEnvironmentVariable("RESEND_FRONTEND_BASE_URL")
+        ?? builder.Configuration["Resend:FrontendBaseUrl"]
+        ?? Environment.GetEnvironmentVariable("POSTER_FRONTEND_BASE_URL")
+        ?? builder.Configuration["Poster:FrontendBaseUrl"]
+        ?? "https://civiti.ro",
     DebounceMinutes = 5
 });
+// Enabled: this host always produces admin announcements (an issue created or edited through a
+// tool). Whether they are sent is Civiti.Api's decision, made by its own ADMIN_NOTIFY_ENABLED,
+// exactly as for announcements it raises itself: its outbox dispatcher drops them when it is off.
 builder.Services.AddSingleton(new AdminNotifyConfiguration
 {
-    Enabled = false,
+    Enabled = true,
     ChannelCapacity = 1_000,
     AdminListCacheSeconds = 60,
     MaxSupabaseRetries = 3,

@@ -629,6 +629,8 @@ public class IssueService(
                     CommunityVotes = i.CommunityVotes,
                     HasVoted = null, // User's own issues - voting not applicable
                     CreatedAt = i.CreatedAt,
+                    // The owner's concurrency token for update_issue / PUT /api/user/issues/{id}.
+                    UpdatedAt = i.UpdatedAt,
                     MainPhotoUrl = i.Photos
                         .Where(p => p.IsPrimary || i.Photos.Count == 1)
                         .OrderBy(p => p.CreatedAt)

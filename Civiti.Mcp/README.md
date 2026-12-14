@@ -51,7 +51,7 @@ flowchart LR
 | `/.well-known/oauth-protected-resource` | Anonymous | RFC 9728 discovery document pointing at `Civiti.Auth`. |
 | `/api/health` | Anonymous | Database health check, used by Railway. |
 
-Both MCP endpoints list all 21 tools. On `/mcp/public`, the 7 public tools work and the other 14 return `{ok: false, reason: "unauthenticated"}`. It is read-only apart from `mark_email_sent`, which bumps a public counter.
+Both MCP endpoints list all 23 tools. On `/mcp/public`, the 7 public tools work and the other 16 return `{ok: false, reason: "unauthenticated"}`. It is read-only apart from `mark_email_sent`, which bumps a public counter.
 
 On `/mcp`, a request without a token gets `401` with a `WWW-Authenticate` header pointing at the discovery document, and that is how clients find `Civiti.Auth`.
 
@@ -117,7 +117,7 @@ Allow-listed entries come from `Civiti.Auth/Startup/ClientAllowListSeeder.cs`. A
 
 ## Tools
 
-There are 21 tools: 7 public and 14 that need a token. [`docs/tool-inventory.md`](docs/tool-inventory.md) lists each one with its endpoint, scope and purpose. CI fails if that table stops matching `Civiti.Mcp/Tools/`.
+There are 23 tools: 7 public and 16 that need a token. [`docs/tool-inventory.md`](docs/tool-inventory.md) lists each one with its endpoint, scope and purpose. CI fails if that table stops matching `Civiti.Mcp/Tools/`.
 
 Petitions are not written by a tool. They are written by the `civiti-petitions` skill, using these tools for data.
 
@@ -188,6 +188,8 @@ Set in the environment. [`docs/technical/configuration-guide.md`](../docs/techni
 **Deploys don't disconnect clients.** `Civiti.Auth` loads its signing and encryption keys from `OIDC_SIGNING_KEY` and `OIDC_ENCRYPTION_KEY`, so tokens survive a restart. Before #166 it generated new keys on every start, which forced every client to reconnect after every deploy.
 
 To check a deploy, look for `OpenIddict signing and encryption keys loaded from configuration.` in the `Civiti-Auth` logs, and confirm the `kid` at `/.well-known/jwks` hasn't changed.
+
+**Notifications go through the database.** `Civiti.Mcp` has no email or push sender. Notifications its tools raise, such as the admin announcement after an owner edit, are stored in `NotificationOutboxMessages`, and `Civiti.Api` picks them up every 5 seconds and sends them like its own. Admin announcements follow `Civiti.Api`'s `ADMIN_NOTIFY_ENABLED`: when it is off, they are dropped there, as `Civiti.Api`'s own are. Email links use the same `RESEND_FRONTEND_BASE_URL` / `POSTER_FRONTEND_BASE_URL` chain as `Civiti.Api`, defaulting to `https://civiti.ro`. A delivered row is marked `DeliveredAt` and kept for a day; a row that keeps failing stays with `Attempts` and `LastError` for 7 days. If tool-triggered emails stop while web-triggered ones still arrive, look there first.
 
 **Changing either key signs everyone out once.** Only one key of each kind is loaded, so there is no overlap period. If a key is missing or invalid, `Civiti.Auth` refuses to start and the failed healthcheck leaves the previous deployment serving.
 
