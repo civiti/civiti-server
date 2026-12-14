@@ -266,7 +266,7 @@ The admin tools are built (see [`tool-inventory.md` §3](tool-inventory.md#3-adm
 
 1. **The client is an allow-listed entry flagged for admin access**, `claude-ai-admin` or `claude-code`. DCR clients never are, and `AdminScopeFilter` strips the scopes from anything else. It also requires the `admin` role, at `/authorize`, on the consent page and on every refresh.
 2. **Its callback passes `/authorize` and `/token`.** `claude-ai-admin` is registered on exactly `https://claude.ai/api/mcp/auth_callback`; `claude-code` on any loopback host and port.
-3. **The client asks for the admin scopes.** Claude requests the `scope` named in a `401` challenge, otherwise the protected resource metadata's `scopes_supported`. `/mcp` names neither, so citizen connectors are unchanged. `/mcp/admin` is the same MCP server with its own metadata (`/.well-known/oauth-protected-resource/mcp/admin`, `resource` = the `/mcp/admin` URL), and its `401` names all four scopes.
+3. **The client asks for the admin scopes.** Claude requests the `scope` named in a `401` challenge, otherwise the protected resource metadata's `scopes_supported`. `/mcp` names neither, so citizen connectors are unchanged. `/mcp/admin` is the same MCP server with its own metadata (`/.well-known/oauth-protected-resource/mcp/admin`, `resource` = the `/mcp/admin` URL), and its `401` names the four Civiti scopes plus `offline_access`, so a client that requests exactly that list still gets a refresh token.
 
 So an admin adds a second connector at `/mcp/admin` with `claude-ai-admin` as its client id (claude.ai's "Your own OAuth client"), or `claude mcp add --client-id claude-code` in Claude Code. The README's [Connecting as an admin](../README.md#connecting-as-an-admin) has the steps. A claude.ai connector also reaches Claude Desktop, mobile and Claude Code signed in with a claude.ai account, because claude.ai holds its tokens. Tokens keep the fixed `civiti-mcp` audience whichever `resource` the client sent, so they work on both endpoints, and a token without an admin scope simply sees no admin tools on `/mcp/admin`.
 
@@ -316,7 +316,7 @@ What a call has to pass is unchanged from the design, item by item:
 ## 12. Resolved decisions (log)
 
 - **2026-12-14** — **A route to the admin scopes: the admin connector.**
-  - **Discovery.** `/mcp/admin` serves the same MCP server with its own protected resource metadata, and its `401` names all four scopes, so Claude requests them. `/mcp` and the AS metadata are unchanged, so citizen connectors never ask for admin scopes.
+  - **Discovery.** `/mcp/admin` serves the same MCP server with its own protected resource metadata, and its `401` names the four Civiti scopes plus `offline_access`, so Claude requests them and still gets a refresh token. `/mcp` and the AS metadata are unchanged, so citizen connectors never ask for admin scopes.
   - **Client.** A new allow-list entry, `claude-ai-admin`, on the claude.ai callback and flagged for admin access, entered in claude.ai's "Your own OAuth client". claude.ai connectors also reach Desktop, mobile and Claude Code with a claude.ai login.
   - **`localhost`.** The loopback matcher accepts `localhost` as well as `127.0.0.1` and `::1`, for DCR and allow-listed clients alike. That lets Claude Code sign in, to `/mcp` with DCR and to `/mcp/admin` with `--client-id claude-code`, and closes the Claude Code item of #169.
   - **Removed:** the admin flag on `claude-desktop`, whose loopback entry no real Desktop flow uses.

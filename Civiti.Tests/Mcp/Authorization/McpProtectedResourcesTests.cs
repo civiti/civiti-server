@@ -38,12 +38,12 @@ public class McpProtectedResourcesTests
     }
 
     [Fact]
-    public void AdminChallenge_PointsAtItsOwnMetadataAndNamesAllFourScopes()
+    public void AdminChallenge_PointsAtItsOwnMetadataAndNamesTheAdminScopesAndOfflineAccess()
     {
         McpProtectedResources.MetadataUrl(Origin, new PathString("/mcp/admin"))
             .Should().Be($"{Origin}/.well-known/oauth-protected-resource/mcp/admin");
         McpProtectedResources.ChallengeScope(new PathString("/mcp/admin"))
-            .Should().Be("civiti.read civiti.write civiti.admin.read civiti.admin.write");
+            .Should().Be("civiti.read civiti.write civiti.admin.read civiti.admin.write offline_access");
     }
 
     [Fact]
@@ -66,8 +66,16 @@ public class McpProtectedResourcesTests
         json.Should().Be(
             "{\"resource\":\"https://mcp.example.test/mcp/admin\","
             + "\"authorization_servers\":[\"https://auth.example.test\"],"
-            + "\"scopes_supported\":[\"civiti.read\",\"civiti.write\",\"civiti.admin.read\",\"civiti.admin.write\"],"
+            + "\"scopes_supported\":[\"civiti.read\",\"civiti.write\",\"civiti.admin.read\",\"civiti.admin.write\",\"offline_access\"],"
             + "\"bearer_methods_supported\":[\"header\"]}");
+    }
+
+    [Fact]
+    public void AdminConnectorScopes_AskForARefreshToken()
+    {
+        // A client that requests exactly the challenge's scopes must still get a refresh token,
+        // or the admin reconnects every 15 minutes (Greptile, #172).
+        McpProtectedResources.AdminConnectorScopes.Should().Contain("offline_access");
     }
 
     [Fact]

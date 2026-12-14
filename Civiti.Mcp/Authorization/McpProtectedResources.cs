@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using OpenIddict.Abstractions;
 
 namespace Civiti.Mcp.Authorization;
 
@@ -13,8 +14,8 @@ namespace Civiti.Mcp.Authorization;
 /// <c>civiti.write</c> in the root metadata document and puts no <c>scope</c> on its
 /// challenge, so clients request what <c>scopes_supported</c> lists. Unchanged since v1c.</item>
 /// <item><c>/mcp/admin</c>, the admin connector. Its own metadata document, at the RFC 9728
-/// path-inserted URL, advertises the admin scopes too, and its challenge names all four, which
-/// Claude treats as the scopes to request. Requesting them grants nothing by itself:
+/// path-inserted URL, advertises the admin scopes too, and its challenge names the four Civiti
+/// scopes plus <c>offline_access</c>, which Claude treats as the scopes to request. Requesting them grants nothing by itself:
 /// Civiti.Auth's <c>AdminScopeFilter</c> still strips them unless the client is an allow-listed
 /// entry flagged for admin access (<c>claude-ai-admin</c>, <c>claude-code</c>) and the user's
 /// role is <c>admin</c>, and every admin tool then runs <see cref="IMcpAdminContext"/>.</item>
@@ -37,12 +38,19 @@ public static class McpProtectedResources
 
     public static readonly IReadOnlyList<string> CitizenScopes = ["civiti.read", "civiti.write"];
 
+    /// <summary>
+    /// What the admin connector asks clients to request. <c>offline_access</c> is included so a
+    /// client that requests exactly the challenge's scopes still gets a refresh token: without it
+    /// OpenIddict issues none, and the admin would have to sign in and approve again every 15
+    /// minutes. Claude appends it anyway when the AS advertises it; other clients may not.
+    /// </summary>
     public static readonly IReadOnlyList<string> AdminConnectorScopes =
     [
         "civiti.read",
         "civiti.write",
         McpAdminContext.AdminReadScope,
-        McpAdminContext.AdminWriteScope
+        McpAdminContext.AdminWriteScope,
+        OpenIddictConstants.Scopes.OfflineAccess
     ];
 
     /// <summary>
@@ -56,7 +64,7 @@ public static class McpProtectedResources
         publicOrigin + (IsAdminConnectorPath(requestPath) ? AdminMetadataPath : MetadataPath);
 
     /// <summary>
-    /// The <c>scope</c> for a 401 on <paramref name="requestPath"/>: all four scopes on the
+    /// The <c>scope</c> for a 401 on <paramref name="requestPath"/>: <see cref="AdminConnectorScopes"/> on the
     /// admin connector, and <c>null</c> (no parameter) on the citizen one, which keeps its
     /// original challenge.
     /// </summary>

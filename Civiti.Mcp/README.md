@@ -51,12 +51,12 @@ flowchart LR
 | `/mcp/admin` | Bearer token | The same MCP server, for admins: its discovery asks clients to request the admin scopes too. |
 | `/mcp/public` | Anonymous | The same MCP server, without a token. |
 | `/.well-known/oauth-protected-resource` | Anonymous | RFC 9728 discovery document for `/mcp`, pointing at `Civiti.Auth`. Advertises `civiti.read` and `civiti.write`. |
-| `/.well-known/oauth-protected-resource/mcp/admin` | Anonymous | The discovery document for `/mcp/admin`. Also advertises `civiti.admin.read` and `civiti.admin.write`. |
+| `/.well-known/oauth-protected-resource/mcp/admin` | Anonymous | The discovery document for `/mcp/admin`. Also advertises `civiti.admin.read`, `civiti.admin.write` and `offline_access`. |
 | `/api/health` | Anonymous | Database health check, used by Railway. |
 
 All three MCP endpoints list the 23 public and citizen tools; a token with an admin scope also sees the 9 admin tools, on `/mcp` or `/mcp/admin`. On `/mcp/public`, the 7 public tools work and the other 16 return `{ok: false, reason: "unauthenticated"}`. It is read-only apart from `mark_email_sent`, which bumps a public counter.
 
-On `/mcp`, a request without a token gets `401` with a `WWW-Authenticate` header pointing at the discovery document, and that is how clients find `Civiti.Auth`. On `/mcp/admin`, the header points at that endpoint's own document and also carries `scope="civiti.read civiti.write civiti.admin.read civiti.admin.write"`, which Claude requests as given. Tokens work on both endpoints.
+On `/mcp`, a request without a token gets `401` with a `WWW-Authenticate` header pointing at the discovery document, and that is how clients find `Civiti.Auth`. On `/mcp/admin`, the header points at that endpoint's own document and also carries `scope="civiti.read civiti.write civiti.admin.read civiti.admin.write offline_access"`, which Claude requests as given. `offline_access` is there so a client that requests exactly that list still gets a refresh token. Tokens work on both endpoints.
 
 Browser-based clients are limited by CORS to `https://claude.ai` and `https://claude.com`, on both `Civiti.Mcp` and `Civiti.Auth`.
 
