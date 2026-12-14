@@ -8,9 +8,10 @@ namespace Civiti.Auth.Startup;
 /// <see cref="OpenIddictApplicationDescriptor"/> registered in OpenIddict's application store.
 /// Runs once at startup, idempotent on re-entry (updates existing entries in place).
 ///
-/// Admin scopes (<c>civiti.admin.*</c>) are only granted to first-party Anthropic clients for
-/// v1 — see the <c>allowsAdminScopes</c> gate in <c>auth-design.md §6</c>. Until DCR ships,
-/// nothing outside this allow-list can request admin scopes at all.
+/// Admin scopes (<c>civiti.admin.*</c>) are only granted to the entries below that carry
+/// <c>AllowsAdminScopes</c> (<c>claude-ai-admin</c> and <c>claude-code</c>), and only to users
+/// whose Supabase role is <c>admin</c> — see the gate in <c>auth-design.md §6</c>.
+/// Dynamically registered clients never carry the flag.
 /// </summary>
 public sealed class ClientAllowListSeeder(
     IServiceProvider services,
@@ -82,20 +83,23 @@ public sealed class ClientAllowListSeeder(
         }
     }
 
-    // Values track auth-design.md §6. The redirect URIs for claude.ai / cursor / chatgpt are
-    // placeholders — the doc flags them as "confirm against each client's published docs before
-    // launch", so they'll move in a follow-up PR once confirmed. Loopback URIs for native
-    // Claude clients use RFC 8252's port-wildcard convention; OpenIddict's default exact-match
-    // on redirect_uri will need a custom handler to strip the ephemeral port (see auth-design.md
-    // §6 Dynamic Client Registration subsection). That handler lands alongside the DCR work.
+    // Values track auth-design.md §6. Native Claude clients register a loopback placeholder
+    // (port 0); LoopbackRedirectUriMatcher accepts any port and any loopback host on it,
+    // 127.0.0.1, ::1 or localhost. The cursor and chatgpt-connector callbacks are unconfirmed
+    // against those vendors (README "Supported clients").
     private static readonly Client[] AllowList =
     [
+        // Unused in practice: Claude Desktop's remote connectors are claude.ai connectors
+        // and call back on https://claude.ai/api/mcp/auth_callback. No admin scopes, so a
+        // local app presenting this id can't obtain them either.
         new Client(
             ClientId: "claude-desktop",
             DisplayName: "Claude Desktop",
             RedirectUri: "http://127.0.0.1:0/callback",
-            Scopes: ["civiti.read", "civiti.write", "civiti.admin.read", "civiti.admin.write"],
-            AllowsAdminScopes: true),
+            Scopes: ["civiti.read", "civiti.write"],
+            AllowsAdminScopes: false),
+        // Claude Code with `claude mcp add --client-id claude-code`. It calls back on
+        // http://localhost:PORT/callback, which the loopback matcher accepts.
         new Client(
             ClientId: "claude-code",
             DisplayName: "Claude Code",
@@ -108,6 +112,17 @@ public sealed class ClientAllowListSeeder(
             RedirectUri: "https://claude.ai/api/mcp/auth_callback",
             Scopes: ["civiti.read", "civiti.write"],
             AllowsAdminScopes: false),
+        // The admin connector: an admin adds a claude.ai custom connector at /mcp/admin with
+        // "Your own OAuth client" and this client id. claude.ai holds the PKCE verifier and
+        // is the only place the code can go, so the tokens land in the account of whoever
+        // started the flow; the consent page warns about approving a flow you didn't start.
+        // The connector also reaches Claude Desktop, mobile and Claude Code (claude.ai login).
+        new Client(
+            ClientId: "claude-ai-admin",
+            DisplayName: "Claude (Civiti admin connector)",
+            RedirectUri: "https://claude.ai/api/mcp/auth_callback",
+            Scopes: ["civiti.read", "civiti.write", "civiti.admin.read", "civiti.admin.write"],
+            AllowsAdminScopes: true),
         new Client(
             ClientId: "cursor",
             DisplayName: "Cursor",
@@ -157,9 +172,9 @@ public sealed class ClientAllowListSeeder(
                 descriptor.Permissions.Add(Permissions.Prefixes.Scope + scope);
             }
 
-            // Custom property marker; used when admin-scope gating ships in v1b/v1c to reject
-            // civiti.admin.* requests from clients without this flag. OpenIddict round-trips
-            // extension properties through its application manager.
+            // Read by AdminScopeFilter: civiti.admin.* is stripped unless this is true and the
+            // user is an admin. Written as an explicit false too, so UpdateAsync on an existing
+            // row turns a flag off when an entry loses it (claude-desktop did in 2026-12).
             descriptor.Properties["civiti.allows_admin_scopes"] =
                 System.Text.Json.JsonDocument.Parse(AllowsAdminScopes ? "true" : "false").RootElement;
 

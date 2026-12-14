@@ -228,8 +228,9 @@ builder.Services.AddOpenIddict()
         // advertises (see RegisterEndpoint).
         //
         // The admin scopes (civiti.admin.read/write) are reachable only by allow-listed
-        // clients that carry the explicit Permissions.Prefixes.Scope + civiti.admin.* grants
-        // from ClientAllowListSeeder; they remain valid scope names at runtime via
+        // clients flagged for admin access in ClientAllowListSeeder (claude-ai-admin,
+        // claude-code), and are advertised only by Civiti.Mcp's /mcp/admin connector
+        // metadata, never here (auth-design.md §9); they remain valid scope names at runtime via
         // AcceptAnonymousScopes() below. Without this split, Claude Desktop's connector
         // discovers all four civiti scopes from the doc, requests them, and OpenIddict's
         // ValidateScopePermissions rejects with invalid_request / ID2051 — because DCR

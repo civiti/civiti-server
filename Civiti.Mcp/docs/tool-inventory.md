@@ -170,7 +170,7 @@ The last check is what makes switching access off immediate: an issued access to
 
 `tools/list` hides the admin tools unless the token carries an admin scope, so citizens and `/mcp/public` never see them. That is visibility only; the gate above decides every call.
 
-**No client can reach these tools yet.** `AdminScopeFilter` grants admin scopes only to the allow-listed `claude-desktop` and `claude-code` clients on a `127.0.0.1` callback, while Claude Desktop and claude.ai register through DCR, which is capped at `civiti.read` and `civiti.write`, and Claude Code uses a `localhost` callback that `/register` rejects. Discovery doesn't advertise the admin scopes either, so a client wouldn't ask for them. See [`auth-design.md` §9](auth-design.md#9-admin-specific-hardening).
+**How an admin reaches these tools.** Through the admin connector, `/mcp/admin`, added with the allow-listed `claude-ai-admin` client id in claude.ai or `--client-id claude-code` in Claude Code. Its discovery asks for the admin scopes, and Civiti.Auth grants them only to those two clients and only to admins. See [`auth-design.md` §9](auth-design.md#9-admin-specific-hardening) and the README's [Connecting as an admin](../README.md#connecting-as-an-admin).
 
 ### 3.1 Read
 
@@ -307,7 +307,7 @@ Prompts are low priority — iterate on them once we see how users actually inte
 1. **v0 (public smoke test):** `/mcp/public` endpoint with §1 tools. No OAuth, no session. **Shipped.**
 2. **v1 (authenticated read):** `/mcp` endpoint with §2.1 citizen read tools and the OAuth flow against Civiti.Auth. **Shipped.**
 3. **v2 (citizen write):** §2.2 citizen write tools. **Shipped**, without `draft_issue_description` or the §5 resources.
-4. **v3 (admin preview, gated):** §3 admin tools with the two-step confirm flow. **Built**, but no client can obtain the admin scopes yet (§3, #169).
+4. **v3 (admin preview, gated):** §3 admin tools with the two-step confirm flow. **Built**, reachable through the admin connector (§3).
 5. **v4:** Prompts (§6), broader client onboarding beyond the initial allow-list. Not started.
 
 ## 8. Open questions

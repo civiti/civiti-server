@@ -52,6 +52,14 @@ public sealed class ConsentModel(
 
     public IReadOnlyList<string> StrippedScopes { get; set; } = [];
 
+    /// <summary>
+    /// True when the approved token would carry an admin scope. The page then warns the admin
+    /// to approve only a connection they started themselves: anyone can send an admin an
+    /// /authorize link they began in their own Claude account, and approving it would hand
+    /// that account the admin's access.
+    /// </summary>
+    public bool GrantsAdminScopes => Scopes.Any(s => s.Name.StartsWith("civiti.admin.", StringComparison.Ordinal));
+
     // OnGet renders this to a hidden field; the POST handlers check it matches the cookie's
     // nonce. Keeps two simultaneous /authorize flows in the same browser (e.g. two tabs for
     // different clients) from clobbering each other — the second tab's cookie overwrites the

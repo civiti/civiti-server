@@ -12,21 +12,27 @@ public class LoopbackRedirectUriMatcherTests
     [InlineData("http://127.0.0.1:54321/callback")]
     [InlineData("http://[::1]/callback")]
     [InlineData("http://[::1]:8080/cb")]
-    public void IsLoopback_RecognizesIpv4AndIpv6Loopback(string uri)
+    [InlineData("http://localhost/callback")]
+    [InlineData("http://localhost:33418/oauth/callback")]
+    [InlineData("http://LOCALHOST:33418/callback")]
+    public void IsLoopback_RecognizesIpv4Ipv6AndLocalhost(string uri)
     {
         LoopbackRedirectUriMatcher.IsLoopback(uri).Should().BeTrue();
     }
 
     [Theory]
-    [InlineData("http://localhost/callback")]
-    [InlineData("http://localhost:33418/oauth/callback")]
+    [InlineData("http://localhost.evil.com/callback")]   // localhost as a label of another host
+    [InlineData("http://evil.localhost/callback")]       // a *.localhost subdomain
+    [InlineData("http://localhost./callback")]           // trailing-dot FQDN form
+    [InlineData("http://localhostx:8080/callback")]
+    [InlineData("http://127.0.0.2/callback")]            // other 127/8 addresses aren't accepted
     [InlineData("https://claude.ai/api/mcp/auth_callback")]
     [InlineData("https://example.com/cb")]
     [InlineData("not a uri")]
     [InlineData("")]
-    public void IsLoopback_RejectsNonIpLoopbackHosts(string uri)
+    public void IsLoopback_RejectsOtherHosts(string uri)
     {
-        // localhost is excluded on purpose (RFC 8252 §7.3 recommends against it). Any DNS
+        // Only the exact names 127.0.0.1, ::1 and localhost are loopback. Any other DNS
         // hostname — even an allowlisted one — fails IsLoopback; the allowlist is a separate
         // path checked by IsAcceptableDcrRedirectUri.
         LoopbackRedirectUriMatcher.IsLoopback(uri).Should().BeFalse();
@@ -35,6 +41,7 @@ public class LoopbackRedirectUriMatcherTests
     [Theory]
     [InlineData("http://127.0.0.1:54321/callback")]
     [InlineData("http://[::1]:0/cb")]
+    [InlineData("http://localhost:33418/callback")]      // Claude Code (civiti-server#169)
     [InlineData("https://claude.ai/api/mcp/auth_callback")]
     public void IsAcceptableDcrRedirectUri_AcceptsLoopbackOrAllowlisted(string uri)
     {
@@ -42,7 +49,7 @@ public class LoopbackRedirectUriMatcherTests
     }
 
     [Theory]
-    [InlineData("http://localhost:33418/oauth/callback")] // localhost not loopback per RFC 8252 §7.3
+    [InlineData("http://localhost.evil.com:33418/callback")] // only the exact name localhost
     [InlineData("http://evil.com/callback")]              // arbitrary http:// host
     [InlineData("https://evil.example.com/cb")]           // arbitrary https:// host
     [InlineData("https://Claude.ai/api/mcp/auth_callback")] // case-sensitive allowlist match

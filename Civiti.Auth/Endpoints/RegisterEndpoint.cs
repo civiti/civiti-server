@@ -13,15 +13,15 @@ namespace Civiti.Auth.Endpoints;
 ///
 /// Guardrails per <c>auth-design.md §6</c>:
 /// <list type="bullet">
-/// <item>Loopback redirect URIs (RFC 8252 §8.3 — <c>http://127.0.0.1:*/...</c> or
-/// <c>http://[::1]:*/...</c>) or an explicit allowlist of cloud-relay callbacks
+/// <item>Loopback redirect URIs (RFC 8252 §8.3 — <c>http://127.0.0.1:*/...</c>,
+/// <c>http://[::1]:*/...</c> or <c>http://localhost:*/...</c>) or an explicit allowlist of cloud-relay callbacks
 /// (<c>https://claude.ai/api/mcp/auth_callback</c> today). The allowlist exists because
 /// Claude Desktop's "Add custom connector" doesn't bind a loopback port — it relays the
 /// auth code through Anthropic's infrastructure. See
 /// <see cref="LoopbackRedirectUriMatcher.AllowlistedDcrRedirectUris"/>.</item>
 /// <item>Scope ceiling — <c>civiti.admin.*</c> is silently stripped from the requested
 /// scopes. DCR-registered clients can never hold admin scopes regardless of what their
-/// users grant on the consent screen. Pre-allow-listed clients (claude-desktop,
+/// users grant on the consent screen. Pre-allow-listed clients (claude-ai-admin,
 /// claude-code) keep their <c>allowsAdminScopes</c> grant — those are seeded in
 /// <see cref="Civiti.Auth.Startup.ClientAllowListSeeder"/>.</item>
 /// <item>Per-IP rate limit — 20 registrations / source IP / 24h, applied via the
@@ -43,7 +43,7 @@ public static class RegisterEndpoint
 
     // Citizen-scope ceiling per auth-design.md §6: DCR-registered clients can only request
     // these resource scopes; civiti.admin.* is reserved for pre-allow-listed entries that
-    // carry the allowsAdminScopes flag (claude-desktop, claude-code today). Mirrors the
+    // carry the allowsAdminScopes flag (claude-ai-admin, claude-code today). Mirrors the
     // CivitiReadScope / CivitiWriteScope literals in Civiti.Mcp.Authorization.McpCitizenContext.
     // offline_access is granted unconditionally on top of this ceiling — see grantedScopes
     // construction below.
@@ -79,7 +79,8 @@ public static class RegisterEndpoint
     /// </summary>
     private const int MaxRedirectUrisPerRegistration = 10;
 
-    private static async Task<IResult> HandleAsync(
+    // internal for Civiti.Tests (InternalsVisibleTo), which drives it with a mocked manager.
+    internal static async Task<IResult> HandleAsync(
         [FromBody] RegisterClientRequest? request,
         IOpenIddictApplicationManager applicationManager,
         ILogger<DynamicClientRegistration> logger,
@@ -114,7 +115,7 @@ public static class RegisterEndpoint
                 // not registered through this endpoint.
                 return RegistrationError(
                     "invalid_redirect_uri",
-                    $"redirect_uri '{uri}' is not allowed. Dynamically-registered clients must use a loopback URI per RFC 8252 §8.3 (http://127.0.0.1:*/... or http://[::1]:*/...) or one of the allowlisted cloud-relay callbacks: {string.Join(", ", LoopbackRedirectUriMatcher.AllowlistedDcrRedirectUris)}.");
+                    $"redirect_uri '{uri}' is not allowed. Dynamically-registered clients must use a loopback URI per RFC 8252 §8.3 (http://127.0.0.1:*/..., http://[::1]:*/... or http://localhost:*/...) or one of the allowlisted cloud-relay callbacks: {string.Join(", ", LoopbackRedirectUriMatcher.AllowlistedDcrRedirectUris)}.");
             }
         }
 

@@ -40,12 +40,21 @@
         }
     </ul>
 
+    @if (Model.GrantsAdminScopes)
+    {
+        <p class="error" role="alert">
+            <strong>This grants admin moderation access to your Civiti account.</strong>
+            Approve only if you started this connection yourself, just now, from your own
+            Claude account. If someone sent you this link, choose Deny.
+        </p>
+    }
+
     @if (Model.StrippedScopes.Count > 0)
     {
         <p class="error" role="status">
             The following scopes were requested but cannot be granted:
             <strong>@string.Join(", ", Model.StrippedScopes)</strong>
-            (your account isn't authorized for them).
+            (they need a Civiti admin account and a client approved for admin access).
         </p>
     }
 

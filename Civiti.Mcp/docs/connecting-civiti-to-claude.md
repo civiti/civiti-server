@@ -1,6 +1,6 @@
 # Connecting a client to Civiti
 
-**Setting this up as a citizen?** The setup guide lives on [civiti.ro/ghid](https://civiti.ro/ghid). It is being added there in civiti/civiti-web#84, and this repo doesn't keep a separate user guide.
+**Setting this up as a citizen?** The setup guide lives on [civiti.ro/ghid/asistent-ai](https://civiti.ro/ghid/asistent-ai), and this repo doesn't keep a separate user guide.
 
 The rest of this page is a summary for developers. The production URL is in the [technical reference](../README.md#production-url).
 
@@ -24,10 +24,12 @@ The rest of this page is a summary for developers. The production URL is in the 
 
 For claude.ai and Claude Desktop, add a custom connector with the `/mcp` URL. Both are verified end to end.
 
-For Claude Code, which hasn't been verified with its own sign-in yet:
+For Claude Code, which calls back on `localhost` and hasn't been verified with its own sign-in yet:
 
 ```bash
 claude mcp add --transport http civiti <production URL>/mcp
 ```
+
+Admins add a second connector at `/mcp/admin` with a fixed client id; see [Connecting as an admin](../README.md#connecting-as-an-admin).
 
 See [Supported clients](../README.md#supported-clients) for the other clients, and [Troubleshooting](../README.md#troubleshooting) if a connection fails.

@@ -9,6 +9,10 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <InternalsVisibleTo Include="Civiti.Tests" />
+    </ItemGroup>
+
+    <ItemGroup>
         <ProjectReference Include="..\Civiti.Domain\Civiti.Domain.csproj" />
         <ProjectReference Include="..\Civiti.Application\Civiti.Application.csproj" />
         <ProjectReference Include="..\Civiti.Infrastructure\Civiti.Infrastructure.csproj" />
