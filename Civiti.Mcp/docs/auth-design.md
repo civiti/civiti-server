@@ -126,7 +126,7 @@ A user who loses `admin` in Supabase must not keep admin-scoped MCP sessions. Th
 
 - **Short access tokens (15 min).** Role claim is stamped at issue time; the worst-case stale-admin window is capped by the access-token TTL.
 - **Every refresh re-validates role** against the Supabase Admin API. Cheap — refreshes are rare.
-- **Background sweep every 5 min** re-validates every active session carrying admin scopes against Supabase, and revokes it if the user is gone, banned, or no longer `admin`. A transient Supabase failure skips that session, and a missing `SUPABASE_SERVICE_KEY` skips the whole pass, so an outage can't mass-revoke sessions.
+- **Background sweep every 5 min** re-validates every active session carrying admin scopes against Supabase, and revokes it if the user is gone, banned, or no longer `admin`. A transient Supabase failure skips that session, and a missing `SUPABASE_SERVICE_KEY` skips the Supabase part of the pass, so an outage can't mass-revoke sessions. Each pass first revokes admin-scoped sessions whose user hasn't switched on MCP admin access (§9), which needs only the database and so always runs.
 - **Deferred:** Supabase auth webhooks → push-based revocation on role change / user disable. Adds operational moving parts; defer until we see a case where 5-min latency is unacceptable.
 
 ## 5. Session storage
@@ -194,7 +194,7 @@ Each allow-list entry carries a `civiti.allows_admin_scopes` property. **Only `c
 
 `Program.cs` calls `IgnoreScopePermissions()`, because real clients request scopes they weren't registered for and OpenIddict would otherwise reject them. That makes `AdminScopeFilter` the only per-client scope gate. Any change to it, its call sites or that option has to be reviewed together, and a new privileged scope must be added to `AdminScopeFilter.AdminScopes`.
 
-No tool consumes an admin scope yet (see §9).
+The admin tools ([`tool-inventory.md` §3](tool-inventory.md#3-admin-tools)) consume these scopes through the `IMcpAdminContext` gate, but no client can obtain them today (§9).
 
 ### Dynamic Client Registration (RFC 7591)
 
@@ -246,8 +246,8 @@ Engineering owns the scaffold, the string keys, and the layout. **Final copy, in
 | `civiti.read` | Read-only citizen tools. |
 | `civiti.write` | Citizen write tools. |
 | `offline_access` | Issue a refresh token. |
-| `civiti.admin.read` | Issuable to allow-listed clients for Supabase `admin` users. No tool uses it yet. |
-| `civiti.admin.write` | Same as `civiti.admin.read`. |
+| `civiti.admin.read` | The admin read tools. Issuable to allow-listed clients for Supabase `admin` users; using it also needs MCP admin access switched on (§9). |
+| `civiti.admin.write` | The admin propose/confirm tools, on the same terms as `civiti.admin.read`. The two are independent. |
 
 `civiti.read`, `civiti.write` and `offline_access` are advertised in discovery. The admin scopes are deliberately not, because some clients would then request them and have them stripped.
 
@@ -257,28 +257,50 @@ Engineering owns the scaffold, the string keys, and the layout. **Final copy, in
 
 ## 9. Admin-specific hardening
 
-> **Mostly not built.** No admin tool exists, so nothing below is reachable today. `UserProfile.McpAdminAccessEnabled`, the two-step confirm, the kill-switch and the audit emails do not exist. What does exist is `AdminScopeFilter` (§6), the role sweep (§4), and the content quarantine in item 4, which covers citizen tools today.
+The admin tools are built (see [`tool-inventory.md` §3](tool-inventory.md#3-admin-tools)), but **no client can reach them today**:
 
-See [`tool-inventory.md` §3](tool-inventory.md#3-admin-tools) for the two-step confirm mechanism.
+- `AdminScopeFilter` grants admin scopes only to the allow-listed `claude-desktop` and `claude-code` clients, whose registered callback is `http://127.0.0.1:0/callback`.
+- Claude Desktop and claude.ai register through DCR, which is capped at `civiti.read` and `civiti.write`.
+- Claude Code can present `claude-code` as a fixed client id, but it calls back on `localhost`, which the loopback matcher rejects on purpose.
+- `scopes_supported` omits the admin scopes, so a client that requests what discovery advertises never asks for them.
 
-1. **Opt-in per admin.** `UserProfile.McpAdminAccessEnabled` must be `true`. Default `false`. Set via the existing admin UI, never via MCP. **Flipping the flag from `true` to `false` is a kill-switch**: the write path in the admin UI immediately revokes every active MCP session carrying `civiti.admin.*` scopes for that user, so the stale-admin window on disable is zero (not the 5-minute sweep window). The background sweep in §4 is a belt-and-braces fallback — it also checks `McpAdminAccessEnabled`, not only the Supabase role — in case the kill-switch write path is ever bypassed (e.g. direct DB mutation during an incident).
+Opening a route means changing at least one of these: the allow-list's callbacks, the loopback matcher, or what discovery advertises. That is tracked in #169 and needs its own review.
 
-   *Implementation mechanism:* the kill-switch lives on Civiti.Api's admin-UI write path. Civiti.Api registers OpenIddict's Core services (`AddOpenIddict().AddCore().UseEntityFrameworkCore()` against the shared `CivitiDbContext`) — this gives it `IOpenIddictTokenManager` and `IOpenIddictAuthorizationManager` without running the full Server stack. On flag flip, the handler enumerates tokens where `SubjectId == userId` and the authorization carries any `civiti.admin.*` scope, then calls `TryRevokeAsync` on each. No inter-service HTTP call is needed, because the OpenIddict stores are backed by the same Postgres instance all three hosts share. Civiti.Auth's RFC 7009 `/revoke` endpoint remains the canonical public revocation path for MCP clients but is not the mechanism used by this internal kill-switch.
-2. **Stricter rate limits** on admin write tools.
-3. **Two-step confirm for destructive actions.** Defense against prompt injection: an LLM context poisoned by user-generated content being moderated cannot mutate state on its own — the admin must explicitly invoke `confirm_admin_action(id)` in a fresh turn.
-4. **Content quarantine in tool results.** User-submitted text returned to an admin agent is wrapped with clear delimiters and a "this content is untrusted" note.
-5. **Audit alerts.** Every admin-scoped tool call emails the admin: "`approve_issue` on issue #1234 executed via Claude Desktop at 14:03. Revoke access at …".
+What a call has to pass is unchanged from the design, item by item:
+
+1. **Opt-in per admin.** An admin's access must be switched on in the `McpAdminAccess` table. No row means off. It is set through Civiti.Api, never through MCP.
+   - **Endpoint:** `PUT /api/admin/users/{supabaseUserId}/mcp-admin-access` with `{"enabled": true|false}`; `GET` reads it.
+   - **Who may change it:** an admin can switch it on only for themselves, so nobody is opted in to agent-driven moderation by someone else. Any admin can switch anyone's off.
+   - **No web toggle yet.** Use Swagger or curl until civiti-web adds one.
+
+   *Deviation:* the design put this on `UserProfile.McpAdminAccessEnabled`. On Railway, Civiti.Mcp and Civiti.Auth can go live before Civiti.Api has migrated; on 2026-11-21 both were live about 40 seconds earlier. A new `UserProfiles` column would break every profile query in those hosts for that window, sign-in included. A new table only affects the admin gate, which then fails closed.
+
+   **Switching access off is the kill-switch.** It takes effect at once in two ways:
+   - **The gate.** `IMcpAdminContext` in Civiti.Mcp reads the switch from the database on every admin tool call, so the very next call is refused even though issued access tokens stay valid for up to 15 minutes.
+   - **Revocation.** The same request revokes all of that user's admin-capable MCP access. `McpAdminSessionRevoker` finds every still-valid OpenIddict authorization of the user that carries an admin scope, then revokes it together with all of its tokens (`RevokeByAuthorizationIdAsync`). It also stamps the matching `McpSessions` rows revoked with reason `mcp_admin_disabled`.
+     - **Why authorizations:** revoking the one refresh token an `McpSessions` row points at isn't enough. That row is kept per user and client, so a second sign-in from the same client starts a second token chain the row no longer links to. Each code grant has its own authorization, and rotated refresh tokens keep its id, so revoking the authorization ends every chain.
+     - **Hosting:** Civiti.Api registers OpenIddict Core (`AddOpenIddict().AddCore().UseEntityFrameworkCore()` over the shared `CivitiDbContext`) for the managers this needs. No OpenIddict server or validation runs there.
+
+   **The five-minute sweep** in Civiti.Auth also revokes the admin-capable access of anyone not opted in, through the same revoker. It finds admin-scoped authorizations directly in OpenIddict's table as well as through `McpSessions`, because a session row's scopes are replaced on each sign-in, so a later citizen-only sign-in would hide an earlier admin grant. That covers anything that bypassed the endpoint, such as a direct database change or a deleted profile. The check reads only the database, so it runs on every pass, including those the `SUPABASE_SERVICE_KEY` guard skips.
+2. **Stricter rate limits.** Proposals and confirms are each limited to 10 a minute and 60 an hour per admin, in process. Civiti-MCP runs one replica.
+3. **Two-step confirm.** No tool changes an issue in one call (tool-inventory §3.2).
+   - A proposal records the issue's `updatedAt`. The confirm passes it to `AdminService`, which applies the decision only if the issue is still that version, inside the conditional update that claims it.
+   - The confirm re-runs the full gate, works once, only for the admin who proposed, within 5 minutes.
+   - The tool descriptions tell the agent to confirm only after the human says yes in a later message. The server can't tell turns apart, so that part is guidance, not enforcement.
+4. **Content quarantine.** Every free-text field the admin tools return comes back in the untrusted-content envelope, including lists of strings, and the author's and admins' emails and phone are left out.
+5. **Audit.** Every MCP decision goes through the normal `AdminActions` path. It also gets an `AdminActionOrigins` row with source `mcp`, the OAuth client id when the token carries one, and the proposal's id; that is a separate table for the same deploy-order reason as item 1. **Not built:** the email to the admin after each admin-scoped call.
 
 ## 10. Revocation
 
 - **By the client:** `POST /revoke` (RFC 7009). OpenIddict revokes the token, and `McpSessionRevokeHandler` sets `McpSessions.RevokedAt`. Discovery lists only confidential-client methods for this endpoint, so a client that reads that list strictly may not call it.
 - **Automatic:**
   - On refresh, if the Supabase user is gone or banned, the refresh is denied. A changed role updates the claim and strips admin scopes.
-  - The 5-minute sweep revokes sessions carrying admin scopes when the user is gone, banned, or no longer `admin` (§4).
+  - The 5-minute sweep revokes sessions carrying admin scopes when the user is gone, banned, or no longer `admin` (§4), or hasn't switched on MCP admin access (§9).
+- **By an admin:** switching a user's MCP admin access off revokes their admin-scoped sessions at once (§9). It ends whole sessions, citizen scopes included.
 
 **Revoking stops refreshes, not access tokens.** `Civiti.Mcp` validates JWTs without calling `Civiti.Auth`, so an issued access token keeps working for up to 15 minutes.
 
-**Not built:** a "Connected AI Assistants" page for users, an admin kill-switch, and automatic revocation on `UserProfile` soft-delete. Removing a connector in a client doesn't necessarily call `/revoke`, so today a user has no Civiti-side way to end a session.
+**Not built:** a "Connected AI Assistants" page for users, and automatic revocation of citizen sessions on `UserProfile` soft-delete; the sweep revokes a deleted user's admin-scoped sessions only. Removing a connector in a client doesn't necessarily call `/revoke`, so today a user has no Civiti-side way to end a session.
 
 ## 11. Open questions
 
@@ -286,6 +308,13 @@ See [`tool-inventory.md` §3](tool-inventory.md#3-admin-tools) for the two-step 
 2. **Privacy notice.** The production text is still a placeholder awaiting product/legal review (§7).
 
 ## 12. Resolved decisions (log)
+
+- **2026-12-14** — **Admin tools built, behind a gate no client can reach yet.**
+  - **The gate.** `IMcpAdminContext` requires the admin scope, the `admin` role claim and MCP admin access switched on, read from the database on every call.
+  - **The opt-in.** It lives in a new `McpAdminAccess` table instead of a `UserProfiles` column, and the audit origin in `AdminActionOrigins` instead of `AdminActions` columns. The reason is that Railway deploys Civiti.Mcp and Civiti.Auth alongside, and sometimes before, the migrating Civiti.Api.
+  - **The kill-switch.** It is Civiti.Api's `PUT /api/admin/users/{supabaseUserId}/mcp-admin-access`, sharing `McpAdminSessionRevoker` with the sweep.
+  - **Confirm safety.** `AdminService`'s approve, reject and request-changes gained an optional `ExpectedUpdatedAt`, checked inside their conditional claim, and reject gained a claim it never had. Without them a confirm could land on an owner edit made after the proposal.
+  - **Not changed:** the allow-list, `AdminScopeFilter` and discovery, as decided. So no client can obtain the admin scopes yet (§9, #169).
 
 - **2026-04-21** — Split `Civiti.Auth` from `Civiti.Mcp` (AS vs RS per RFC 9728).
 - **2026-04-21** — Do not persist Supabase refresh tokens. `Civiti.Auth` is the identity edge; we re-validate the Supabase user on Civiti-side refresh via the Admin API and forget.

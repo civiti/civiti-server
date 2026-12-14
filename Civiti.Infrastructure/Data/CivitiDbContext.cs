@@ -39,6 +39,9 @@ public class CivitiDbContext(DbContextOptions<CivitiDbContext> options)
     public DbSet<McpSession> McpSessions { get; set; } = null!;
     public DbSet<McpUserClientPreference> McpUserClientPreferences { get; set; } = null!;
     public DbSet<NotificationOutboxMessage> NotificationOutboxMessages { get; set; } = null!;
+    public DbSet<McpAdminAccess> McpAdminAccess { get; set; } = null!;
+    public DbSet<McpPendingAdminAction> McpPendingAdminActions { get; set; } = null!;
+    public DbSet<AdminActionOrigin> AdminActionOrigins { get; set; } = null!;
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -71,6 +74,9 @@ public class CivitiDbContext(DbContextOptions<CivitiDbContext> options)
         modelBuilder.ApplyConfiguration(new McpSessionConfiguration());
         modelBuilder.ApplyConfiguration(new McpUserClientPreferenceConfiguration());
         modelBuilder.ApplyConfiguration(new NotificationOutboxMessageConfiguration());
+        modelBuilder.ApplyConfiguration(new McpAdminAccessConfiguration());
+        modelBuilder.ApplyConfiguration(new McpPendingAdminActionConfiguration());
+        modelBuilder.ApplyConfiguration(new AdminActionOriginConfiguration());
 
         // Register OpenIddict's default EF entity set (applications, authorizations, scopes,
         // tokens). Matches architecture.md §3: all OAuth state lives on the shared DbContext,

@@ -27,4 +27,17 @@ public static class ErrorCodes
     /// nothing was awarded; the client should reload and decide again from the new status.
     /// </summary>
     public const string IssueStatusConflict = "ISSUE_STATUS_CONFLICT";
+
+    /// <summary>
+    /// A moderation decision made with <c>expectedUpdatedAt</c> found the issue changed since the
+    /// reviewer read it (an owner edit, another admin's decision). Nothing was done; the reviewer
+    /// should read the issue again before deciding.
+    /// </summary>
+    public const string IssueChangedSinceReview = "ISSUE_CHANGED_SINCE_REVIEW";
+
+    /// <summary>
+    /// The issue is not waiting for a moderation decision (approve and reject need Submitted or
+    /// UnderReview), typically because another admin decided first.
+    /// </summary>
+    public const string IssueNotReviewable = "ISSUE_NOT_REVIEWABLE";
 }

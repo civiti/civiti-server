@@ -60,6 +60,13 @@ internal sealed class UntrustedStringConverter : JsonConverter<string>
     }
 
     public override void Write(Utf8JsonWriter writer, string? value, JsonSerializerOptions options)
+        => WriteEnvelope(writer, value);
+
+    /// <summary>
+    /// Writes one quarantine envelope. Shared with <see cref="UntrustedStringListConverter"/>, so a
+    /// tagged list gets exactly the same per-string envelope, each with its own nonce.
+    /// </summary>
+    internal static void WriteEnvelope(Utf8JsonWriter writer, string? value)
     {
         // No null guard needed: JsonConverter<string>.HandleNull defaults to false for
         // reference types, so STJ writes null values directly and never invokes this method
@@ -87,5 +94,34 @@ internal sealed class UntrustedStringConverter : JsonConverter<string>
         writer.WriteBoolean("untrusted", true);
         writer.WriteString("source", "user_supplied");
         writer.WriteEndObject();
+    }
+}
+
+/// <summary>
+/// Writes a <c>List&lt;string&gt;</c> property tagged <c>[Untrusted]</c> as an array of envelopes,
+/// one per element, so user-supplied strings inside a list (the photo URLs of an approved
+/// snapshot, for instance) are quarantined like single ones.
+/// </summary>
+internal sealed class UntrustedStringListConverter : JsonConverter<List<string>>
+{
+    public override List<string>? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
+        throw new NotSupportedException(
+            $"{nameof(UntrustedStringListConverter)} is write-only, like {nameof(UntrustedStringConverter)}.");
+
+    public override void Write(Utf8JsonWriter writer, List<string> value, JsonSerializerOptions options)
+    {
+        writer.WriteStartArray();
+        foreach (var item in value)
+        {
+            if (item is null)
+            {
+                writer.WriteNullValue();
+            }
+            else
+            {
+                UntrustedStringConverter.WriteEnvelope(writer, item);
+            }
+        }
+        writer.WriteEndArray();
     }
 }

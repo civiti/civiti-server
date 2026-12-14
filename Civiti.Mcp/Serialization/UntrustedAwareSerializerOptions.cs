@@ -29,6 +29,7 @@ internal static class UntrustedAwareSerializerOptions
     }
 
     private static readonly UntrustedStringConverter UntrustedStringConverter = new();
+    private static readonly UntrustedStringListConverter UntrustedStringListConverter = new();
 
     private static void ApplyUntrustedConverter(JsonTypeInfo typeInfo)
     {
@@ -39,7 +40,7 @@ internal static class UntrustedAwareSerializerOptions
 
         foreach (var property in typeInfo.Properties)
         {
-            if (property.PropertyType != typeof(string))
+            if (property.PropertyType != typeof(string) && property.PropertyType != typeof(List<string>))
             {
                 continue;
             }
@@ -53,7 +54,9 @@ internal static class UntrustedAwareSerializerOptions
             // Per-property converter — System.Text.Json invokes it only when serializing
             // this property of this type, so the envelope wrap is precisely scoped to
             // tagged fields. Untagged string properties on the same DTO emit raw values.
-            property.CustomConverter = UntrustedStringConverter;
+            property.CustomConverter = property.PropertyType == typeof(string)
+                ? UntrustedStringConverter
+                : UntrustedStringListConverter;
         }
     }
 }

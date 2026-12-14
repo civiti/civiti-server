@@ -267,7 +267,7 @@ public class AdminService(
             .ToList()
     };
 
-    public async Task<IssueActionResponse> ApproveIssueAsync(Guid issueId, ApproveIssueRequest request, string adminUserId)
+    public async Task<IssueActionResponse> ApproveIssueAsync(Guid issueId, ApproveIssueRequest request, string adminUserId, AdminActionOriginInfo? origin = null)
     {
         // Use execution strategy to handle transient failures with proper transaction support
         IExecutionStrategy strategy = context.Database.CreateExecutionStrategy();
@@ -296,13 +296,14 @@ public class AdminService(
                 };
             }
 
-            if (issue.Status != IssueStatus.Submitted && issue.Status != IssueStatus.UnderReview)
+            if (!IssueReviewPolicy.IsAwaitingReview(issue.Status))
             {
-                return new IssueActionResponse
-                {
-                    Success = false,
-                    Message = "Issue is not in a reviewable state"
-                };
+                return NotReviewable();
+            }
+
+            if (ChangedSince(issue, request.ExpectedUpdatedAt))
+            {
+                return ChangedSinceReview();
             }
 
             UserProfile? adminUser = await context.UserProfiles
@@ -327,19 +328,22 @@ public class AdminService(
                 // then collide on the snapshot's primary key, surfacing as a 500 for whoever
                 // lost. The loser now blocks on the row lock, re-evaluates, matches no rows and
                 // is told the issue is no longer reviewable.
+                //
+                // With ExpectedUpdatedAt the claim also requires the issue to be exactly the version
+                // the reviewer read: an owner edit keeps the issue Submitted and only moves
+                // UpdatedAt, so without this an edit landing mid-review would be approved unseen.
+                bool checkUpdatedAt = request.ExpectedUpdatedAt is not null;
+                DateTime loadedUpdatedAt = issue.UpdatedAt;
                 var claimed = await context.Issues
                     .Where(i => i.Id == issueId
-                        && (i.Status == IssueStatus.Submitted || i.Status == IssueStatus.UnderReview))
+                        && (i.Status == IssueStatus.Submitted || i.Status == IssueStatus.UnderReview)
+                        && (!checkUpdatedAt || i.UpdatedAt == loadedUpdatedAt))
                     .ExecuteUpdateAsync(setters => setters.SetProperty(i => i.Status, IssueStatus.Active));
 
                 if (claimed == 0)
                 {
                     await transaction.RollbackAsync();
-                    return new IssueActionResponse
-                    {
-                        Success = false,
-                        Message = "Issue is not in a reviewable state"
-                    };
+                    return checkUpdatedAt ? ChangedSinceReview() : NotReviewable();
                 }
 
                 // Whether this is the issue's first approval, decided before the new AdminAction
@@ -365,9 +369,11 @@ public class AdminService(
                 await IssueSnapshotStore.CaptureAsync(context, issue, adminUser.Id, approvedAt);
 
                 // Create admin action record
+                Guid adminActionId = Guid.NewGuid();
+                RecordOrigin(adminActionId, origin);
                 context.AdminActions.Add(new AdminAction
                 {
-                    Id = Guid.NewGuid(),
+                    Id = adminActionId,
                     IssueId = issueId,
                     AdminUserId = adminUser.Id,
                     AdminSupabaseId = adminUserId,
@@ -450,7 +456,7 @@ public class AdminService(
         });
     }
 
-    public async Task<IssueActionResponse> RejectIssueAsync(Guid issueId, RejectIssueRequest request, string adminUserId)
+    public async Task<IssueActionResponse> RejectIssueAsync(Guid issueId, RejectIssueRequest request, string adminUserId, AdminActionOriginInfo? origin = null)
     {
         // Use execution strategy to handle transient failures with proper transaction support
         IExecutionStrategy strategy = context.Database.CreateExecutionStrategy();
@@ -472,13 +478,14 @@ public class AdminService(
                 };
             }
 
-            if (issue.Status != IssueStatus.Submitted && issue.Status != IssueStatus.UnderReview)
+            if (!IssueReviewPolicy.IsAwaitingReview(issue.Status))
             {
-                return new IssueActionResponse
-                {
-                    Success = false,
-                    Message = "Issue is not in a reviewable state"
-                };
+                return NotReviewable();
+            }
+
+            if (ChangedSince(issue, request.ExpectedUpdatedAt))
+            {
+                return ChangedSinceReview();
             }
 
             UserProfile? adminUser = await context.UserProfiles
@@ -497,6 +504,23 @@ public class AdminService(
 
             try
             {
+                // Claim the issue first, as approval does. The status check above is a
+                // read-then-write: without the claim, a rejection racing an approval (or an owner
+                // edit, when ExpectedUpdatedAt is set) would overwrite it.
+                bool checkUpdatedAt = request.ExpectedUpdatedAt is not null;
+                DateTime loadedUpdatedAt = issue.UpdatedAt;
+                var claimed = await context.Issues
+                    .Where(i => i.Id == issueId
+                        && (i.Status == IssueStatus.Submitted || i.Status == IssueStatus.UnderReview)
+                        && (!checkUpdatedAt || i.UpdatedAt == loadedUpdatedAt))
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(i => i.Status, IssueStatus.Rejected));
+
+                if (claimed == 0)
+                {
+                    await transaction.RollbackAsync();
+                    return checkUpdatedAt ? ChangedSinceReview() : NotReviewable();
+                }
+
                 // Update issue
                 var previousStatus = issue.Status.ToString();
                 issue.Status = IssueStatus.Rejected;
@@ -507,9 +531,11 @@ public class AdminService(
                 issue.UpdatedAt = DateTime.UtcNow;
 
                 // Create admin action record
+                Guid adminActionId = Guid.NewGuid();
+                RecordOrigin(adminActionId, origin);
                 context.AdminActions.Add(new AdminAction
                 {
-                    Id = Guid.NewGuid(),
+                    Id = adminActionId,
                     IssueId = issueId,
                     AdminUserId = adminUser.Id,
                     AdminSupabaseId = adminUserId,
@@ -562,7 +588,7 @@ public class AdminService(
         });
     }
 
-    public async Task<IssueActionResponse> RequestChangesAsync(Guid issueId, RequestChangesRequest request, string adminUserId)
+    public async Task<IssueActionResponse> RequestChangesAsync(Guid issueId, RequestChangesRequest request, string adminUserId, AdminActionOriginInfo? origin = null)
     {
         // Use execution strategy to handle transient failures with proper transaction support
         IExecutionStrategy strategy = context.Database.CreateExecutionStrategy();
@@ -604,11 +630,18 @@ public class AdminService(
                 };
             }
 
+            if (ChangedSince(issue, request.ExpectedUpdatedAt))
+            {
+                return ChangedSinceReview();
+            }
+
             await using IDbContextTransaction transaction = await context.Database.BeginTransactionAsync();
 
             try
             {
                 IssueStatus loadedStatus = issue.Status;
+                bool checkUpdatedAt = request.ExpectedUpdatedAt is not null;
+                DateTime loadedUpdatedAt = issue.UpdatedAt;
                 var previousStatus = loadedStatus.ToString();
 
                 // Claim the issue before touching anything, exactly as approval does. The load
@@ -622,7 +655,9 @@ public class AdminService(
                 // Resolved — leaving the stamp would put a resolution date on an issue that is
                 // back under review, and clients read a non-null ResolvedAt as "this is resolved".
                 var claimed = await context.Issues
-                    .Where(i => i.Id == issueId && i.Status == loadedStatus)
+                    .Where(i => i.Id == issueId
+                        && i.Status == loadedStatus
+                        && (!checkUpdatedAt || i.UpdatedAt == loadedUpdatedAt))
                     .ExecuteUpdateAsync(setters => setters
                         .SetProperty(i => i.Status, IssueStatus.UnderReview)
                         .SetProperty(i => i.ResolvedAt, (DateTime?)null));
@@ -630,11 +665,13 @@ public class AdminService(
                 if (claimed == 0)
                 {
                     await transaction.RollbackAsync();
-                    return new IssueActionResponse
-                    {
-                        Success = false,
-                        Message = "Issue changed while the request was being prepared; reload it and try again"
-                    };
+                    return checkUpdatedAt
+                        ? ChangedSinceReview()
+                        : new IssueActionResponse
+                        {
+                            Success = false,
+                            Message = "Issue changed while the request was being prepared; reload it and try again"
+                        };
                 }
 
                 // Requesting changes on a live issue takes it out of public view, so this is the
@@ -663,9 +700,11 @@ public class AdminService(
                 issue.UpdatedAt = UtcTimestamp.Now();
 
                 // Create admin action record
+                Guid adminActionId = Guid.NewGuid();
+                RecordOrigin(adminActionId, origin);
                 context.AdminActions.Add(new AdminAction
                 {
-                    Id = Guid.NewGuid(),
+                    Id = adminActionId,
                     IssueId = issueId,
                     AdminUserId = adminUser.Id,
                     AdminSupabaseId = adminUserId,
@@ -1046,5 +1085,48 @@ public class AdminService(
             logger.LogError(ex, "Error getting admin actions");
             throw;
         }
+    }
+
+    private static IssueActionResponse NotReviewable() => new()
+    {
+        Success = false,
+        Code = ErrorCodes.IssueNotReviewable,
+        Message = "Issue is not in a reviewable state"
+    };
+
+    private static IssueActionResponse ChangedSinceReview() => new()
+    {
+        Success = false,
+        Code = ErrorCodes.IssueChangedSinceReview,
+        Message = "The issue changed since it was reviewed, so nothing was done. Read it again before deciding."
+    };
+
+    /// <summary>
+    /// Whether the issue has moved on from the version the reviewer read. Both sides are truncated
+    /// to the precision the database keeps, as the owner-edit check does, so a value that made a
+    /// round trip through a client still matches.
+    /// </summary>
+    private static bool ChangedSince(Issue issue, DateTime? expectedUpdatedAt) =>
+        expectedUpdatedAt is { } expected
+        && UtcTimestamp.NormalizeToUtc(expected) != UtcTimestamp.Truncate(issue.UpdatedAt);
+
+    /// <summary>
+    /// Stages the origin row of an admin action that did not come from the web admin. Saved in the
+    /// same SaveChanges as the action itself.
+    /// </summary>
+    private void RecordOrigin(Guid adminActionId, AdminActionOriginInfo? origin)
+    {
+        if (origin is null)
+        {
+            return;
+        }
+
+        context.AdminActionOrigins.Add(new AdminActionOrigin
+        {
+            AdminActionId = adminActionId,
+            Source = origin.Source,
+            ClientId = origin.ClientId,
+            PendingActionId = origin.PendingActionId
+        });
     }
 }

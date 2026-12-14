@@ -1,3 +1,4 @@
+using Civiti.Domain.Attributes;
 using Civiti.Domain.Entities;
 
 namespace Civiti.Application.Responses.Admin;
@@ -8,11 +9,11 @@ namespace Civiti.Application.Responses.Admin;
 public class AdminIssueResponse
 {
     public Guid Id { get; set; }
-    public string Title { get; set; } = string.Empty;
+    [Untrusted] public string Title { get; set; } = string.Empty;
     public IssueCategory Category { get; set; }
     public UrgencyLevel Urgency { get; set; }
     public IssueStatus Status { get; set; }
-    public string Address { get; set; } = string.Empty;
+    [Untrusted] public string Address { get; set; } = string.Empty;
     public DateTime CreatedAt { get; set; }
     public int PhotoCount { get; set; }
     public int EmailsSent { get; set; }
@@ -31,5 +32,5 @@ public class AdminIssueResponse
     public bool IsReReview { get; set; }
 
     // Minimal user info
-    public string UserName { get; set; } = string.Empty;
+    [Untrusted] public string UserName { get; set; } = string.Empty;
 }

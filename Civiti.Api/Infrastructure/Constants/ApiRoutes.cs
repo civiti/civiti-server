@@ -47,6 +47,7 @@ public static class ApiRoutes
         public const string BulkApprove = "/bulk-approve";
         public const string ModerationStats = "/moderation-stats";
         public const string Actions = "/actions";
+        public const string McpAdminAccess = "/users/{supabaseUserId:guid}/mcp-admin-access";
     }
 
     public static class Gamification

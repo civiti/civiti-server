@@ -43,6 +43,13 @@ public static class ToolInputValidator
         return errors;
     }
 
+    /// <summary>Validates any request DTO's own attributes. Returns "field: message" lines, or an empty list.</summary>
+    public static IReadOnlyList<string> Validate(object request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return Validate(request, prefix: null);
+    }
+
     /// <summary>The structured tool result for a failed validation.</summary>
     public static object InvalidInput(IReadOnlyList<string> errors) => new
     {
