@@ -2,10 +2,11 @@
 
 > **Status:** Living document. Section numbers are stable; new sections
 > append to §8+.
-> Last revision: 2026-11-06 — rebuilt §1 and §2 from `Civiti.Mcp/Tools/*.cs`;
-> marked §3–§6 as designed but not built.
+> Last revision: 2026-12-14 — added `update_issue` and `update_issue_status` (§2.2) and
+> their error reasons (§2.3). Earlier: 2026-11-06 rebuilt §1 and §2 from
+> `Civiti.Mcp/Tools/*.cs` and marked §3–§6 as designed but not built.
 
-**21 tools are live**, all listed in §1 and §2. Nothing else here is running: there are no admin tools, MCP resources or MCP prompts. §3–§6 keep that design for later phases.
+**23 tools are live**, all listed in §1 and §2. Nothing else here is running: there are no admin tools, MCP resources or MCP prompts. §3–§6 keep that design for later phases.
 
 `scripts/check-mcp-tool-inventory.py` runs in CI and fails when the §1 and §2 tables stop matching the code. For URLs, auth and rate limits, see the [technical reference](../README.md).
 
@@ -25,7 +26,7 @@
 
 ## Endpoints
 
-Both mounts serve the same MCP server, so `tools/list` returns all 21 tools on each. What differs is what a call can do:
+Both mounts serve the same MCP server, so `tools/list` returns all 23 tools on each. What differs is what a call can do:
 
 - **`/mcp/public`** needs no token. Public tools work. Authenticated tools are listed, but calling one returns `{ok: false, reason: "unauthenticated"}`.
 - **`/mcp`** needs a bearer token on every request, including `tools/list`. Without one it returns `401`. See [`auth-design.md`](auth-design.md).
@@ -99,6 +100,8 @@ The tool composes the body with Claude and falls back to a fixed template if Cla
 | Tool | Endpoint | Scope | Access | Purpose |
 | --- | --- | --- | --- | --- |
 | `create_issue` | Authenticated | `civiti.write` | Write | Create an issue, which waits for admin approval before it is public. |
+| `update_issue` | Authenticated | `civiti.write` | Write | Edit one of the user's own issues and send it back for admin approval. |
+| `update_issue_status` | Authenticated | `civiti.write` | Write | Cancel, resolve or re-open one of the user's own issues. |
 | `update_my_profile` | Authenticated | `civiti.write` | Write | Update the user's display name, photo URL, county, city or district. |
 | `vote_on_issue` | Authenticated | `civiti.write` | Write | Add or remove the user's vote on an issue. |
 | `add_comment` | Authenticated | `civiti.write` | Write | Comment on an issue, or reply to a comment. |
@@ -106,6 +109,17 @@ The tool composes the body with Claude and falls back to a fixed template if Cla
 | `report_content` | Authenticated | `civiti.write` | Write | Report an issue or a comment to the moderators. |
 | `block_user` | Authenticated | `civiti.write` | Write | Hide another user's content from this user. |
 | `unblock_user` | Authenticated | `civiti.write` | Write | Remove a user from the block list. |
+
+**`update_issue`** wraps `IIssueService.UpdateIssueAsync`, the same path as `PUT /api/user/issues/{id}`, with one difference: it takes only the fields that change.
+
+- It reads the issue, builds the full request from the stored values with `UpdateIssueRequest.FromCurrent`, overwrites what the caller passed, and sends that. An omitted field keeps its value. An empty string clears `desiredOutcome` or `communityImpact`, and an empty list clears `photoUrls` or `authorities`.
+- `expectedUpdatedAt` is required and must be the `updatedAt` the caller read, from `get_issue` or `list_my_issues`. The tool never substitutes the value it just loaded, so an edit made on stale data is rejected with `edit_conflict` instead of overwriting what changed.
+- Editing an `Active` issue takes it off the public site until an admin approves it again. Votes and the petition count are kept. The tool description tells the agent to show the change and get the user's confirmation first.
+- Location changes as a unit: `address`, `district`, `latitude` and `longitude` together, or none of them.
+- `photoUrls` can only reorder or remove the issue's current photos. There is no upload path over MCP and images aren't moderated, so a new URL is rejected.
+- No email goes to the authorities. The edit does announce itself to the admins, through the notification outbox described in the [technical reference](../README.md#operations).
+
+**`update_issue_status`** wraps `UpdateIssueStatusAsync` with `isAdmin` fixed to `false`. It allows `Cancelled` from any non-terminal status, `Resolved` from `Active`, and `Active` from `Resolved`. `Cancelled` is terminal. It takes no resolution photos; those are added in the app.
 
 Both vote tools take `direction` as `up` or `remove`. `add_comment` allows one comment per 10 seconds per user per issue, and rejects identical text repeated within 5 minutes.
 
@@ -120,15 +134,21 @@ Tools report expected failures as a normal result with `{ok: false, reason, mess
 | `missing_subject` | The token has no `sub` claim. |
 | `user_profile_missing` | The account has no Civiti profile yet. |
 | `moderation_rejected` | Moderation blocked the text. |
-| `invalid_input` | A value is outside the allowed list, such as `direction`. |
-| `not_found` | `generate_petition_body` can't see the issue. |
+| `invalid_input` | A value is outside the allowed list, such as `direction`, or a field breaks the limits the REST API enforces (length, range, count, a valid email). `message` names each field. `create_issue` and `update_issue` check these before calling the service. |
+| `not_found` | The issue doesn't exist or the caller can't see it (`generate_petition_body`, `update_issue`, `update_issue_status`). |
+| `not_owner` | `update_issue` or `update_issue_status` on someone else's issue. |
+| `not_editable` | `update_issue` on an issue whose status doesn't allow edits (`Resolved` or `Cancelled`). |
+| `edit_conflict` | `update_issue`: the issue changed since the caller read it. Nothing was saved; read it again and re-apply. |
+| `account_deleted` | The caller's account is deleted. |
+| `status_conflict` | `update_issue_status`: the status changed while the request was running. |
+| `invalid_transition` | `update_issue_status`: the change isn't allowed from the current status. `message` says why. |
 | `rate_limited` | `generate_petition_body` hit the per-user limit. |
 | `service_error` | The service refused the operation; `message` says why. |
 | `ip_unresolvable` | `mark_email_sent` couldn't determine the client IP. |
 
 `mark_email_sent` puts the service's own error in `reason`, for example `RATE_LIMITED`, and has no `message`. Other failures, such as `add_comment` hitting its limit, come back as a generic MCP tool error (`isError: true`) without the service's message.
 
-`create_issue`, `update_my_profile` (display name only) and `add_comment` send text through the same OpenAI moderation as the REST API. Moderation lets content through if OpenAI times out or fails, so it reduces abuse rather than guaranteeing a block.
+`create_issue`, `update_issue`, `update_my_profile` (display name only) and `add_comment` send text through the same OpenAI moderation as the REST API. Moderation lets content through if OpenAI times out or fails, so it reduces abuse rather than guaranteeing a block.
 
 User-supplied strings in tool results, marked `[Untrusted]` on the response DTOs, are returned as an envelope with `value`, `untrusted` and `source` fields rather than as bare strings. See `UntrustedStringConverter` and the [prompt-injection review](../../docs/security/mcp-prompt-injection-review-2026-05-05.md).
 
@@ -258,4 +278,5 @@ Prompts are low priority — iterate on them once we see how users actually inte
   - `list_authorities` → `IAuthorityService.GetActiveAuthoritiesAsync(city?, district?, search?)` (the earlier `ListForLocationAsync(city, district?)` reference was aspirational; the real method is a superset and we now pass `search: null` from the MCP handler).
   - `get_leaderboard` → `IGamificationService.GetLeaderboardAsync(period, category, limit)`. The earlier `(scope, city?, take)` signature imagined a city dimension that neither the service nor the REST endpoint exposes. City-scoped leaderboards deferred to §8 open question #4; if needed, ship on REST first.
   - `get_categories` → `CategoryLocalization.GetAll()` (static helper in `Civiti.Application.Localization`). No `IStaticDataService` exists; the data is already in a static class. If a second static-data tool lands later, wrap in a service at that point.
+- **2026-12-14** — **Owner edit tools.** `update_issue` and `update_issue_status` added under `civiti.write`. `update_issue` takes a partial set of fields and merges them onto the stored issue, because the service and REST endpoint replace the whole body and an agent that omitted a field would otherwise blank it. `create_issue` and `update_issue` now validate their input against the request DTOs' own limits, which only Civiti.Api's `AddValidation()` had been checking. Notifications raised by tool calls now reach Civiti.Api through a database outbox; before, they were dropped.
 - **2026-11-06** — **Inventory rebuilt from `Civiti.Mcp/Tools/*.cs`, and a CI check added.** Earlier revisions described plans as if they were live. Corrections: every tool is listed on both mounts, and the 14 authenticated ones fail closed on `/mcp/public`; `mark_email_sent` does the same thing on both mounts, so the "enriched when authenticated" variant was never built; `search_issues` sorts by `emails`, not `popularity`; `get_leaderboard` also takes `year`, and its categories are `points`, `issues`, `resolved` and `votes`; the per-class rate limits and the `Source = "mcp"` audit stamp don't exist. The admin, AI, resource and prompt designs stay in §3–§6, marked as not built.

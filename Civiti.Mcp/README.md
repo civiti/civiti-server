@@ -51,7 +51,7 @@ flowchart LR
 | `/.well-known/oauth-protected-resource` | Anonymous | RFC 9728 discovery document pointing at `Civiti.Auth`. |
 | `/api/health` | Anonymous | Database health check, used by Railway. |
 
-Both MCP endpoints list all 21 tools. On `/mcp/public`, the 7 public tools work and the other 14 return `{ok: false, reason: "unauthenticated"}`. It is read-only apart from `mark_email_sent`, which bumps a public counter.
+Both MCP endpoints list all 23 tools. On `/mcp/public`, the 7 public tools work and the other 16 return `{ok: false, reason: "unauthenticated"}`. It is read-only apart from `mark_email_sent`, which bumps a public counter.
 
 On `/mcp`, a request without a token gets `401` with a `WWW-Authenticate` header pointing at the discovery document, and that is how clients find `Civiti.Auth`.
 
@@ -117,7 +117,7 @@ Allow-listed entries come from `Civiti.Auth/Startup/ClientAllowListSeeder.cs`. A
 
 ## Tools
 
-There are 21 tools: 7 public and 14 that need a token. [`docs/tool-inventory.md`](docs/tool-inventory.md) lists each one with its endpoint, scope and purpose. CI fails if that table stops matching `Civiti.Mcp/Tools/`.
+There are 23 tools: 7 public and 16 that need a token. [`docs/tool-inventory.md`](docs/tool-inventory.md) lists each one with its endpoint, scope and purpose. CI fails if that table stops matching `Civiti.Mcp/Tools/`.
 
 Petitions are not written by a tool. They are written by the `civiti-petitions` skill, using these tools for data.
 

@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Civiti.Application.Responses.Issues;
 
 namespace Civiti.Application.Requests.Issues;
 
@@ -45,6 +46,54 @@ public class UpdateIssueRequest : IssueContentRequest, IValidatableObject
     /// <example>2026-07-21T09:00:00Z</example>
     [Required]
     public DateTime? ExpectedUpdatedAt { get; set; }
+
+    /// <summary>
+    /// The request that would save <paramref name="current"/> exactly as it is: every editable
+    /// field copied over, photos in display order with the primary first, and each authority as
+    /// the input that recreates it.
+    /// <para>
+    /// For a client that edits a few fields at a time (the MCP <c>update_issue</c> tool): start
+    /// from this, overwrite only what the user changed, and an omitted field keeps its value
+    /// instead of being blanked by the full-replacement contract. Kept next to the request so a
+    /// field added to <see cref="IssueContentRequest"/> is added here too; a reflection test
+    /// fails if one is missed.
+    /// </para>
+    /// <para>
+    /// <paramref name="expectedUpdatedAt"/> must be the value the caller last read, never
+    /// <c>current.UpdatedAt</c>: substituting a fresh value would defeat the concurrency check
+    /// and let a stale edit overwrite whatever changed in between.
+    /// </para>
+    /// </summary>
+    public static UpdateIssueRequest FromCurrent(IssueDetailResponse current, DateTime expectedUpdatedAt)
+    {
+        ArgumentNullException.ThrowIfNull(current);
+
+        return new UpdateIssueRequest
+        {
+            Title = current.Title,
+            Description = current.Description,
+            Category = current.Category,
+            Address = current.Address,
+            District = current.District ?? string.Empty,
+            Latitude = current.Latitude,
+            Longitude = current.Longitude,
+            Urgency = current.Urgency,
+            DesiredOutcome = current.DesiredOutcome,
+            CommunityImpact = current.CommunityImpact,
+            // OrderByDescending is stable, so the other photos keep their display order.
+            PhotoUrls = current.Photos
+                .OrderByDescending(p => p.IsPrimary)
+                .Select(p => p.Url)
+                .ToList(),
+            Authorities = current.Authorities
+                .Select(a => a.IsPredefined && a.AuthorityId is not null
+                    ? new IssueAuthorityInput { AuthorityId = a.AuthorityId }
+                    : new IssueAuthorityInput { CustomName = a.Name, CustomEmail = a.Email })
+                .ToList(),
+            Resubmit = true,
+            ExpectedUpdatedAt = expectedUpdatedAt
+        };
+    }
 
     public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
     {
