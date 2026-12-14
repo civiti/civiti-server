@@ -15,6 +15,7 @@ using Civiti.Infrastructure.Services.AdminNotify;
 using Civiti.Infrastructure.Services.Claude;
 using Civiti.Infrastructure.Services.Email;
 using Civiti.Infrastructure.Services.Moderation;
+using Civiti.Infrastructure.Services.NotificationOutbox;
 using Civiti.Infrastructure.Services.Supabase;
 using Civiti.Mcp.Authorization;
 using Civiti.Mcp.Serialization;
@@ -124,10 +125,13 @@ builder.Services.AddCors(options =>
         .WithExposedHeaders("WWW-Authenticate", "MCP-Session-Id"));
 });
 
-// Channel writers required by the service graph (NotificationService, AdminNotifier).
-// No consumers are registered in this host — per architecture.md §3, email/push/admin-notify
-// background services run only in Civiti.Api. DropWrite keeps any stray producer from blocking
-// if the buffer ever fills; the public tools don't exercise these paths today.
+// Channels required by the service graph (NotificationService, AdminNotifier). Delivery runs
+// only in Civiti.Api (architecture.md §3), so this host does not send anything itself:
+// NotificationOutboxRelay drains all three channels into the NotificationOutboxMessages table,
+// and Civiti.Api's NotificationOutboxDispatcherService hands each row to its own senders.
+// Without the relay, notifications raised by tool calls (owner edits, status changes) were
+// written to channels nobody read and silently lost. DropWrite keeps a producer from blocking if
+// the relay ever falls behind by a full buffer.
 var emailChannel = Channel.CreateBounded<EmailNotification>(
     new BoundedChannelOptions(1_000) { FullMode = BoundedChannelFullMode.DropWrite });
 builder.Services.AddSingleton(emailChannel.Reader);
@@ -142,6 +146,7 @@ var adminNotifyChannel = Channel.CreateBounded<AdminNotifyRequest>(
     new BoundedChannelOptions(1_000) { FullMode = BoundedChannelFullMode.DropWrite });
 builder.Services.AddSingleton(adminNotifyChannel.Reader);
 builder.Services.AddSingleton(adminNotifyChannel.Writer);
+builder.Services.AddHostedService<NotificationOutboxRelay>();
 
 // Minimal config singletons the service graph needs. Values are defaults — the Mcp host doesn't
 // send mail or poke Supabase on the public path.

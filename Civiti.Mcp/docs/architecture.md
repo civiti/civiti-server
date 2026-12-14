@@ -145,8 +145,10 @@ Background service *implementations* live in `Civiti.Infrastructure` as plain cl
 | `JwksBackgroundService` (Supabase JWKS cache) | ✓ | — | ✓ *(used during login handoff)* |
 | Migration runner | ✓ | — | — |
 | MCP-session role-revalidation sweep *(new)* | — | — | ✓ |
+| `NotificationOutboxRelay` | — | ✓ | — |
+| `NotificationOutboxDispatcherService` | ✓ | — | — |
 
-Civiti.Mcp runs zero hosted services: OpenIddict Validation's JWKS cache for Civiti.Auth tokens is in-process and doesn't need a separate worker.
+Civiti.Mcp sends no email or push itself. The services its tools call still raise notifications (an owner edit announces itself to the admins, a status change emails the author), so `NotificationOutboxRelay` drains its email, push and admin-notify channels into the `NotificationOutboxMessages` table, and Civiti.Api's `NotificationOutboxDispatcherService` moves each row into the matching channel there. Until that existed, those channels had no reader and every notification raised through MCP was dropped. OpenIddict Validation's JWKS cache for Civiti.Auth tokens is in-process and doesn't need a separate worker.
 
 ## 4. Transport
 

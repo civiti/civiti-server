@@ -189,6 +189,8 @@ Set in the environment. [`docs/technical/configuration-guide.md`](../docs/techni
 
 To check a deploy, look for `OpenIddict signing and encryption keys loaded from configuration.` in the `Civiti-Auth` logs, and confirm the `kid` at `/.well-known/jwks` hasn't changed.
 
+**Notifications go through the database.** `Civiti.Mcp` has no email or push sender. Notifications its tools raise, such as the admin announcement after an owner edit, are stored in `NotificationOutboxMessages`, and `Civiti.Api` picks them up every 5 seconds and sends them like its own. A row that keeps failing stays in the table with `Attempts` and `LastError` for 7 days. If tool-triggered emails stop while web-triggered ones still arrive, look there first.
+
 **Changing either key signs everyone out once.** Only one key of each kind is loaded, so there is no overlap period. If a key is missing or invalid, `Civiti.Auth` refuses to start and the failed healthcheck leaves the previous deployment serving.
 
 **The consent cookie must stay `SameSite=Lax`.** Consent flows start on another site, such as claude.ai, and browsers judge `SameSite` by where the navigation started, so a `Strict` cookie never reaches `/Consent`. #161 fixed that regression, and [`docs/auth-design.md` §7](docs/auth-design.md#consent-cookie) explains why `Lax` is still safe.

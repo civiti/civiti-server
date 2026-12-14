@@ -1,0 +1,228 @@
+using System.Threading.Channels;
+using Civiti.Application.Email.Models;
+using Civiti.Application.Notifications;
+using Civiti.Application.Push.Models;
+using Civiti.Domain.Entities;
+using Civiti.Infrastructure.Data;
+using Civiti.Infrastructure.Services.NotificationOutbox;
+using Civiti.Tests.Helpers;
+using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Civiti.Tests.Services;
+
+/// <summary>
+/// The hand-off that lets Civiti.Mcp's notifications reach Civiti.Api's senders: the relay
+/// persists channel messages, the dispatcher replays them into the delivering host's channels.
+/// </summary>
+public class NotificationOutboxTests : IDisposable
+{
+    private static readonly DateTime Now = new(2026, 12, 14, 12, 0, 0, DateTimeKind.Utc);
+
+    private readonly TestDbContextFactory _dbFactory = new();
+
+    public void Dispose() => _dbFactory.Dispose();
+
+    private static EmailNotification Email() =>
+        new("ana@test.ro", "Problemă aprobată", "<p>Aprobată</p>", EmailNotificationType.IssueApproved);
+
+    private static PushNotificationMessage Push() =>
+        new(Guid.NewGuid(), "Problemă aprobată", "Este publică", new PushRoute("issue", Guid.NewGuid().ToString()), ForceSend: true);
+
+    private static AdminNotifyRequest AdminNotify() => new(Guid.NewGuid(), AdminNotifyEventType.NewIssueSubmitted);
+
+    private async Task<Guid> SeedRowAsync(NotificationOutboxKind kind, string payload, Action<NotificationOutboxMessage>? customize = null)
+    {
+        var row = NotificationOutboxPayload.CreateRow(kind, payload, Now.AddMinutes(-1));
+        customize?.Invoke(row);
+        using var ctx = _dbFactory.CreateContext();
+        ctx.NotificationOutboxMessages.Add(row);
+        await ctx.SaveChangesAsync();
+        return row.Id;
+    }
+
+    private async Task<NotificationOutboxMessage?> FindAsync(Guid id)
+    {
+        using var ctx = _dbFactory.CreateContext();
+        return await ctx.NotificationOutboxMessages.AsNoTracking().FirstOrDefaultAsync(m => m.Id == id);
+    }
+
+    private sealed class Channels(int capacity = 10)
+    {
+        public Channel<EmailNotification> Email { get; } = Channel.CreateBounded<EmailNotification>(
+            new BoundedChannelOptions(capacity) { FullMode = BoundedChannelFullMode.Wait });
+        public Channel<PushNotificationMessage> Push { get; } = Channel.CreateBounded<PushNotificationMessage>(
+            new BoundedChannelOptions(capacity) { FullMode = BoundedChannelFullMode.Wait });
+        public Channel<AdminNotifyRequest> AdminNotify { get; } = Channel.CreateBounded<AdminNotifyRequest>(
+            new BoundedChannelOptions(capacity) { FullMode = BoundedChannelFullMode.Wait });
+    }
+
+    private NotificationOutboxDispatcher Dispatcher(Channels channels, CivitiDbContext? context = null) => new(
+        context ?? _dbFactory.CreateContext(),
+        channels.Email.Writer, channels.Push.Writer, channels.AdminNotify.Writer,
+        NullLogger<NotificationOutboxDispatcher>.Instance);
+
+    // ── Payload ──
+
+    [Fact]
+    public void Payload_RoundTripsEveryKind()
+    {
+        var email = Email();
+        var push = Push();
+        var admin = AdminNotify();
+
+        NotificationOutboxPayload.DeserializeEmail(NotificationOutboxPayload.Serialize(email)).Should().Be(email);
+        NotificationOutboxPayload.DeserializePush(NotificationOutboxPayload.Serialize(push)).Should().Be(push);
+        NotificationOutboxPayload.DeserializeAdminNotify(NotificationOutboxPayload.Serialize(admin)).Should().Be(admin);
+    }
+
+    // ── Relay (Civiti.Mcp side) ──
+
+    [Fact]
+    public async Task Relay_PersistsEveryMessageFromAllThreeChannels()
+    {
+        var channels = new Channels();
+        var services = new ServiceCollection();
+        services.AddScoped(_ => _dbFactory.CreateContext());
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        var relay = new NotificationOutboxRelay(
+            channels.Email.Reader, channels.Push.Reader, channels.AdminNotify.Reader,
+            provider.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<NotificationOutboxRelay>.Instance);
+
+        var email = Email();
+        var push = Push();
+        var admin = AdminNotify();
+        channels.Email.Writer.TryWrite(email);
+        channels.Push.Writer.TryWrite(push);
+        channels.AdminNotify.Writer.TryWrite(admin);
+        channels.Email.Writer.Complete();
+        channels.Push.Writer.Complete();
+        channels.AdminNotify.Writer.Complete();
+
+        await relay.StartAsync(CancellationToken.None);
+        await relay.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(10));
+
+        using var ctx = _dbFactory.CreateContext();
+        List<NotificationOutboxMessage> rows = await ctx.NotificationOutboxMessages.AsNoTracking().ToListAsync();
+        rows.Should().HaveCount(3);
+        NotificationOutboxPayload.DeserializeEmail(rows.Single(r => r.Kind == NotificationOutboxKind.Email).Payload).Should().Be(email);
+        NotificationOutboxPayload.DeserializePush(rows.Single(r => r.Kind == NotificationOutboxKind.Push).Payload).Should().Be(push);
+        NotificationOutboxPayload.DeserializeAdminNotify(rows.Single(r => r.Kind == NotificationOutboxKind.AdminNotify).Payload).Should().Be(admin);
+        rows.Should().OnlyContain(r => r.Attempts == 0 && r.LockedUntil == null);
+    }
+
+    // ── Dispatcher (Civiti.Api side) ──
+
+    [Fact]
+    public async Task Dispatcher_HandsEachRowToItsChannel_AndDeletesIt()
+    {
+        var email = Email();
+        var push = Push();
+        var admin = AdminNotify();
+        Guid emailRow = await SeedRowAsync(NotificationOutboxKind.Email, NotificationOutboxPayload.Serialize(email));
+        Guid pushRow = await SeedRowAsync(NotificationOutboxKind.Push, NotificationOutboxPayload.Serialize(push));
+        Guid adminRow = await SeedRowAsync(NotificationOutboxKind.AdminNotify, NotificationOutboxPayload.Serialize(admin));
+        var channels = new Channels();
+
+        var delivered = await Dispatcher(channels).DispatchPendingAsync(Now, CancellationToken.None);
+
+        delivered.Should().Be(3);
+        channels.Email.Reader.TryRead(out var gotEmail).Should().BeTrue();
+        gotEmail.Should().Be(email);
+        channels.Push.Reader.TryRead(out var gotPush).Should().BeTrue();
+        gotPush.Should().Be(push);
+        channels.AdminNotify.Reader.TryRead(out var gotAdmin).Should().BeTrue();
+        gotAdmin.Should().Be(admin);
+        (await FindAsync(emailRow)).Should().BeNull();
+        (await FindAsync(pushRow)).Should().BeNull();
+        (await FindAsync(adminRow)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Dispatcher_RunTwice_DeliversEachRowOnce()
+    {
+        await SeedRowAsync(NotificationOutboxKind.Email, NotificationOutboxPayload.Serialize(Email()));
+        var channels = new Channels();
+
+        await Dispatcher(channels).DispatchPendingAsync(Now, CancellationToken.None);
+        var second = await Dispatcher(channels).DispatchPendingAsync(Now.AddSeconds(5), CancellationToken.None);
+
+        second.Should().Be(0);
+        channels.Email.Reader.Count.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Dispatcher_AFullChannel_KeepsTheRow_CountsTheAttempt_AndBacksOff()
+    {
+        Guid id = await SeedRowAsync(NotificationOutboxKind.Email, NotificationOutboxPayload.Serialize(Email()));
+        var channels = new Channels(capacity: 1);
+        channels.Email.Writer.TryWrite(Email()).Should().BeTrue(); // now full
+
+        var delivered = await Dispatcher(channels).DispatchPendingAsync(Now, CancellationToken.None);
+
+        delivered.Should().Be(0);
+        NotificationOutboxMessage? row = await FindAsync(id);
+        row.Should().NotBeNull();
+        row!.Attempts.Should().Be(1);
+        row.LastError.Should().NotBeNullOrEmpty();
+        row.LockedUntil.Should().Be(Now + NotificationOutboxDispatcher.RetryBackoff);
+
+        // Not retried inside the back-off window, retried after it.
+        channels.Email.Reader.TryRead(out _);
+        (await Dispatcher(channels).DispatchPendingAsync(Now.AddSeconds(1), CancellationToken.None)).Should().Be(0);
+        (await Dispatcher(channels).DispatchPendingAsync(Now + NotificationOutboxDispatcher.RetryBackoff + TimeSpan.FromSeconds(1), CancellationToken.None))
+            .Should().Be(1);
+        (await FindAsync(id)).Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Dispatcher_SkipsARowAnotherDispatcherHasClaimed()
+    {
+        Guid id = await SeedRowAsync(NotificationOutboxKind.Email, NotificationOutboxPayload.Serialize(Email()),
+            row => row.LockedUntil = Now.AddMinutes(1));
+        var channels = new Channels();
+
+        var delivered = await Dispatcher(channels).DispatchPendingAsync(Now, CancellationToken.None);
+
+        delivered.Should().Be(0);
+        channels.Email.Reader.Count.Should().Be(0);
+        (await FindAsync(id)).Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task Dispatcher_AnUnreadablePayload_IsGivenUpOnAtOnce()
+    {
+        Guid id = await SeedRowAsync(NotificationOutboxKind.Push, "{ not json");
+        var channels = new Channels();
+
+        await Dispatcher(channels).DispatchPendingAsync(Now, CancellationToken.None);
+
+        NotificationOutboxMessage? row = await FindAsync(id);
+        row!.Attempts.Should().Be(NotificationOutboxDispatcher.MaxAttempts);
+        row.LastError.Should().NotBeNullOrEmpty();
+        channels.Push.Reader.Count.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Dispatcher_LeavesExhaustedRowsAlone_AndDeletesThemAfterTheRetention()
+    {
+        Guid recent = await SeedRowAsync(NotificationOutboxKind.Email, NotificationOutboxPayload.Serialize(Email()),
+            row => row.Attempts = NotificationOutboxDispatcher.MaxAttempts);
+        Guid old = await SeedRowAsync(NotificationOutboxKind.Email, NotificationOutboxPayload.Serialize(Email()), row =>
+        {
+            row.Attempts = NotificationOutboxDispatcher.MaxAttempts;
+            row.CreatedAt = Now - NotificationOutboxDispatcher.DeadRowRetention - TimeSpan.FromDays(1);
+        });
+        var channels = new Channels();
+
+        var delivered = await Dispatcher(channels).DispatchPendingAsync(Now, CancellationToken.None);
+
+        delivered.Should().Be(0);
+        channels.Email.Reader.Count.Should().Be(0);
+        (await FindAsync(recent)).Should().NotBeNull();
+        (await FindAsync(old)).Should().BeNull();
+    }
+}

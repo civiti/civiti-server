@@ -20,6 +20,7 @@ using Civiti.Infrastructure.Services.Claude;
 using Civiti.Infrastructure.Services.Email;
 using Civiti.Infrastructure.Services.Jwks;
 using Civiti.Infrastructure.Services.Moderation;
+using Civiti.Infrastructure.Services.NotificationOutbox;
 using Civiti.Infrastructure.Services.Poster;
 using Civiti.Infrastructure.Services.Push;
 using Civiti.Infrastructure.Services.Supabase;
@@ -509,6 +510,12 @@ builder.Services.AddHttpClient("ExpoPush", client =>
     client.Timeout = TimeSpan.FromSeconds(20);
 });
 builder.Services.AddHostedService<PushNotificationSenderBackgroundService>();
+
+// Notifications raised in Civiti.Mcp arrive through the NotificationOutboxMessages table (that
+// host has no senders). This moves each row into the channels above, after which delivery is the
+// same as for a notification raised here.
+builder.Services.AddScoped<NotificationOutboxDispatcher>();
+builder.Services.AddHostedService<NotificationOutboxDispatcherService>();
 
 // Custom services
 builder.Services.AddScoped<ISupabaseService, SupabaseService>();
