@@ -291,7 +291,7 @@ public class AdminConnectorRouteTests
     [InlineData(new[] { "civiti.read", "civiti.write", "offline_access" }, false)]
     public void Consent_WarnsWhenTheGrantIncludesAnAdminScope(string[] scopes, bool expected)
     {
-        var model = new ConsentModel(null!, null!, null!, null!, null!)
+        var model = new ConsentModel(null!, null!, null!, null!, null!, null!)
         {
             Scopes = scopes.Select(ConsentModel.ScopeDescriptor.For).ToList()
         };

@@ -45,14 +45,15 @@ Three .NET services in one solution, referencing the shared class libraries
 pointing at `Civiti.Auth`. MCP clients discover the AS from there and
 proceed normally.
 
-### Two MCP endpoints
+### MCP endpoints
 
-`Civiti.Mcp` exposes two transport endpoints:
+`Civiti.Mcp` exposes three transport endpoints:
 
 - **`/mcp`** — OAuth 2.1 bearer required on every request.
+- **`/mcp/admin`** — the same server, bearer required, for admins. It differs from `/mcp` only in discovery: its own protected resource metadata (`/.well-known/oauth-protected-resource/mcp/admin`) and a `401` that names the admin scopes (§9).
 - **`/mcp/public`** — no auth. Lists the same tools, but those that need a token fail closed, so only the public ones work (see [`tool-inventory.md` §1](tool-inventory.md#1-public-anonymous-tools)). IP-based rate limiting. No session, no consent flow, no OAuth discovery.
 
-The public endpoint exists to mirror the already-public surface of `Civiti.Api` (`GET /api/issues`, `GET /api/authorities`, `POST /api/issues/{id}/email-sent`, …) so AI agents can help unauthenticated users browse civic data and draft petitions without requiring signup. Everything in this document from §3 onward applies to `/mcp` only.
+The public endpoint exists to mirror the already-public surface of `Civiti.Api` (`GET /api/issues`, `GET /api/authorities`, `POST /api/issues/{id}/email-sent`, …) so AI agents can help unauthenticated users browse civic data and draft petitions without requiring signup. Everything in this document from §3 onward applies to the bearer endpoints, `/mcp` and `/mcp/admin`.
 
 ## 3. Why OpenIddict
 
@@ -227,7 +228,7 @@ Razor Page inside `Civiti.Auth`, reached from `/authorize` when no stored consen
 - The privacy notice.
 - Approve and Deny buttons.
 
-**Consent is all-or-nothing.** There are no per-scope toggles and no remember checkbox. Approve always stores a `McpUserClientPreferences` row for that user and client, unioned with any earlier grant, so a later `/authorize` for the same scopes skips this page. Deny signs the user out of the Civiti.Auth session and returns `access_denied` to the client. DCR issues a new `client_id` on each registration, so re-adding a connector asks for consent again.
+**Consent is all-or-nothing.** There are no per-scope toggles and no remember checkbox. Approve always stores a `McpUserClientPreferences` row for that user and client, unioned with any earlier grant, so a later `/authorize` for the same scopes skips this page. **Admin scopes are the exception:** a remembered row never covers them. When the grant includes a `civiti.admin.*` scope, Approve also sets a one-time `AdminApproval` cookie (encrypted, `Path=/authorize`, two minutes) bound to the user, client, `redirect_uri`, `state` and PKCE challenge of that request, and `/authorize` issues the code only against it, consuming it on every read. So every admin-scoped code follows this page and its warning (§9). Deny signs the user out of the Civiti.Auth session and returns `access_denied` to the client. DCR issues a new `client_id` on each registration, so re-adding a connector asks for consent again.
 
 The page is in English only.
 
@@ -267,7 +268,7 @@ The admin tools are built (see [`tool-inventory.md` §3](tool-inventory.md#3-adm
 
 So an admin adds a second connector at `/mcp/admin` with `claude-ai-admin` as its client id (claude.ai's "Your own OAuth client"), or `claude mcp add --client-id claude-code` in Claude Code. The README's [Connecting as an admin](../README.md#connecting-as-an-admin) has the steps. A claude.ai connector also reaches Claude Desktop, mobile and Claude Code signed in with a claude.ai account, because claude.ai holds its tokens. Tokens keep the fixed `civiti-mcp` audience whichever `resource` the client sent, so they work on both endpoints, and a token without an admin scope simply sees no admin tools on `/mcp/admin`.
 
-**What the client id does and doesn't protect.** `claude-ai-admin` is public, like every client id. The code can only be delivered to claude.ai, which pairs it with the PKCE verifier of the flow it started, so the tokens land in the Claude account that started the flow. The remaining risk is a forwarded link: someone starts the flow in their own Claude account and gets an admin to sign in and approve it. The consent page therefore warns, whenever the grant includes an admin scope, to approve only a connection the admin started themselves. The opt-in below, the two-step confirm, the audit trail and the kill-switch bound what such a token could do.
+**What the client id does and doesn't protect.** `claude-ai-admin` is public, like every client id. The code can only be delivered to claude.ai, which pairs it with the PKCE verifier of the flow it started, so the tokens land in the Claude account that started the flow. The remaining risk is a forwarded link: someone starts the flow in their own Claude account and gets an admin to sign in and approve it. So an admin-scoped code is never issued on remembered consent: every one needs the admin to approve that exact request on the consent page (§7), which warns to approve only a connection the admin started themselves. Without this, an admin who had approved the admin connector once would have no page to see, and a forwarded link would be approved silently. The opt-in below, the two-step confirm, the audit trail and the kill-switch bound what such a token could do.
 
 What a call has to pass is unchanged from the design, item by item:
 
@@ -318,7 +319,7 @@ What a call has to pass is unchanged from the design, item by item:
   - **`localhost`.** The loopback matcher accepts `localhost` as well as `127.0.0.1` and `::1`, for DCR and allow-listed clients alike. That lets Claude Code sign in, to `/mcp` with DCR and to `/mcp/admin` with `--client-id claude-code`, and closes the Claude Code item of #169.
   - **Removed:** the admin flag on `claude-desktop`, whose loopback entry no real Desktop flow uses.
   - **Unchanged:** `AdminScopeFilter`, its call sites, `IgnoreScopePermissions()` and the DCR scope ceiling.
-  - **Consent page:** warns whenever the grant includes an admin scope.
+  - **Consent page:** warns whenever the grant includes an admin scope, and is shown for every admin-scoped code: remembered consent no longer covers admin scopes, and Approve sets a one-time approval bound to that request (§7).
 
 - **2026-12-14** — **Admin tools built, behind a gate no client can reach yet.**
   - **The gate.** `IMcpAdminContext` requires the admin scope, the `admin` role claim and MCP admin access switched on, read from the database on every call.

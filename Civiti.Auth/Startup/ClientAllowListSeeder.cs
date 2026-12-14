@@ -115,7 +115,8 @@ public sealed class ClientAllowListSeeder(
         // The admin connector: an admin adds a claude.ai custom connector at /mcp/admin with
         // "Your own OAuth client" and this client id. claude.ai holds the PKCE verifier and
         // is the only place the code can go, so the tokens land in the account of whoever
-        // started the flow; the consent page warns about approving a flow you didn't start.
+        // started the flow. So every admin-scoped code needs a fresh approval on the consent
+        // page, which warns about approving a flow you didn't start (AdminApproval).
         // The connector also reaches Claude Desktop, mobile and Claude Code (claude.ai login).
         new Client(
             ClientId: "claude-ai-admin",

@@ -25,7 +25,7 @@ flowchart LR
     supabase["Supabase Auth"]
 
     subgraph railway["Railway"]
-        mcp["Civiti.Mcp<br/>/mcp, /mcp/public"]
+        mcp["Civiti.Mcp<br/>/mcp, /mcp/admin, /mcp/public"]
         auth["Civiti.Auth<br/>OAuth 2.1 server"]
         api["Civiti.Api<br/>REST API, runs migrations"]
         db[("Postgres")]
@@ -64,14 +64,14 @@ Browser-based clients are limited by CORS to `https://claude.ai` and `https://cl
 
 | Limit | Applies to | Enforced in |
 | --- | --- | --- |
-| 30 requests per minute, per source IP | `/mcp`, `/mcp/public`, the discovery document and `/api/health` | `Civiti.Mcp/Program.cs` |
+| 30 requests per minute, per source IP | `/mcp`, `/mcp/admin`, `/mcp/public`, both discovery documents and `/api/health` | `Civiti.Mcp/Program.cs` |
 | 20 requests per 24 hours, per source IP | `POST /register` | `Civiti.Auth/Program.cs` |
 | 1 call per hour, per IP, per issue | `mark_email_sent` | `IssueService` |
 | 10 fresh compositions per minute, per user | `generate_petition_body` | `ClaudeEnhancementService` |
 | 1 comment per 10 seconds, per user, per issue | `add_comment` | `CommentService` |
 | 10 per minute and 60 per hour, per admin, for each of propose and confirm | `propose_*`, `confirm_admin_action` | `AdminWriteRateLimits`, in process |
 
-- **The 30-per-minute limit is a single shared budget.** All four routes draw on the same counter, so `401` responses and discovery requests use it up too. CORS preflights don't count. It is a fixed window, not a sliding one.
+- **The 30-per-minute limit is a single shared budget.** All of these routes draw on the same counter, so `401` responses and discovery requests use it up too, and an admin connector shares it with citizen traffic from the same IP. CORS preflights don't count. It is a fixed window, not a sliding one.
 - **It is per IP, not per user.** Everyone behind one IP shares the budget. Per-user limits are tracked in #118.
 - **Hitting a limit returns `429` with an empty body and no `Retry-After` header**, so wait for the window to end. On `/register`, rejected requests count too.
 
@@ -84,7 +84,7 @@ No other `Civiti.Auth` endpoint is rate-limited. The client IP comes from `X-For
 1. **Discovery.** The client follows the `401` to the discovery document, then to `Civiti.Auth`'s OAuth metadata.
 2. **Registration.** The client registers at `POST /register` (Dynamic Client Registration, in `RegisterEndpoint.cs`).
 3. **Sign-in.** `/authorize` sends the user to `/Login`, for Google or email and password through Supabase. `Civiti.Auth` keeps the user's identity and discards the Supabase token.
-4. **Consent.** `/Consent` shows the client, the scopes and a privacy notice. It is all-or-nothing, and the decision is stored per user and client.
+4. **Consent.** `/Consent` shows the client, the scopes and a privacy notice. It is all-or-nothing, and the decision is stored per user and client, except that a grant including an admin scope needs approval every time.
 5. **Tokens.** The client redeems the code at `/token` with PKCE.
 6. **Calls.** `Civiti.Mcp` checks the JWT against `Civiti.Auth`'s signing keys, with no database call.
 7. **Refresh.** Each refresh re-checks the user against Supabase and rotates the refresh token.
@@ -127,7 +127,7 @@ Only accounts whose Supabase role is `admin` get admin scopes, whatever the clie
 2. **Add the admin connector.**
    - **claude.ai** (and through it Claude Desktop, mobile and Claude Code with a claude.ai login): Customize → Connectors → Add custom connector. Enter the `/mcp/admin` URL from [Production URL](#production-url). Under **OAuth client**, choose **Your own OAuth client**, enter `claude-ai-admin` as the client ID and leave the secret blank. claude.ai can't change these settings after the connector is added; remove it and add it again to fix them.
    - **Claude Code without a claude.ai login:** `claude mcp add --transport http --client-id claude-code civiti-admin <production origin>/mcp/admin`.
-3. **Sign in and approve.** The consent page lists the admin permissions and warns you to approve only a connection you started yourself.
+3. **Sign in and approve.** The consent page lists the admin permissions and warns you to approve only a connection you started yourself. It appears every time the connector signs in from scratch, even after you've approved it before, because a remembered approval never covers admin scopes. Token refreshes don't need it.
 
 The admin connector serves the citizen tools too, so one connector is enough. On a plan that allows a single custom connector, replace the citizen one with it. Each admin connects separately with their own account.
 

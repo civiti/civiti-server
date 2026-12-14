@@ -39,6 +39,7 @@ public sealed class ConsentModel(
     IOpenIddictApplicationManager applicationManager,
     AdminScopeFilter adminScopeFilter,
     ConsentContextProtector consentContextProtector,
+    AdminApprovalProtector adminApprovalProtector,
     CivitiDbContext dbContext,
     ILogger<ConsentModel> logger) : PageModel
 {
@@ -154,6 +155,20 @@ public sealed class ConsentModel(
 
         DeleteContextCookie();
 
+        // /authorize issues an admin-scoped code only against a fresh approval of this exact
+        // request, never against the preference row just stored (AdminApproval explains why).
+        if (AdminApproval.IncludesAdminScope(grantedScopes))
+        {
+            SetAdminApprovalCookie(new AdminApproval(
+                SupabaseUserId: supabaseUserId,
+                ClientId: ctx.ClientId,
+                RedirectUri: ctx.RedirectUri,
+                State: ctx.State,
+                CodeChallenge: ctx.CodeChallenge,
+                Scopes: grantedScopes,
+                IssuedAtUnix: DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+        }
+
         logger.LogInformation(
             "Consent granted: sub {Sub}, client {ClientId}, scopes={Scopes}",
             supabaseUserId, ctx.ClientId, string.Join(',', grantedScopes));
@@ -223,6 +238,23 @@ public sealed class ConsentModel(
             return null;
         }
         return consentContextProtector.Unprotect(protectedCtx);
+    }
+
+    private void SetAdminApprovalCookie(AdminApproval approval)
+    {
+        Response.Cookies.Append(
+            AuthEndpointConstants.AdminApprovalCookie,
+            adminApprovalProtector.Protect(approval),
+            new CookieOptions
+            {
+                HttpOnly = true,
+                // Lax, like the consent cookie: the redirect back to /authorize is same-site, and
+                // Lax keeps the cookie off cross-site POSTs.
+                SameSite = SameSiteMode.Lax,
+                Secure = Request.IsHttps,
+                Path = AuthEndpointConstants.AuthorizePath,
+                MaxAge = AdminApprovalProtector.MaxAge,
+            });
     }
 
     private void DeleteContextCookie()

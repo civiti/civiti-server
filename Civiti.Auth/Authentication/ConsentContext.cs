@@ -35,6 +35,10 @@ namespace Civiti.Auth.Authentication;
 /// commit consent for Tab 2's client. Knowing the nonce grants no access; it's purely a
 /// "this POST belongs to this cookie" assertion.
 /// </param>
+/// <param name="CodeChallenge">
+/// The request's PKCE challenge. Copied into the <see cref="AdminApproval"/> that Approve sets
+/// when the grant includes an admin scope, so the approval only covers this one flow.
+/// </param>
 public sealed record ConsentContext(
     string AuthorizeUrl,
     string ClientId,
@@ -42,7 +46,8 @@ public sealed record ConsentContext(
     string? State,
     IReadOnlyList<string> AllowedScopes,
     long IssuedAtUnix,
-    string Nonce);
+    string Nonce,
+    string? CodeChallenge = null);
 
 public sealed class ConsentContextProtector(IDataProtectionProvider provider)
 {

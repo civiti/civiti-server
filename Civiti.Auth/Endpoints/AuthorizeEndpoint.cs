@@ -23,6 +23,10 @@ namespace Civiti.Auth.Endpoints;
 ///    so a user editing form fields can't reroute the consent to a different client. The
 ///    Consent page upserts an <c>McpUserClientPreference</c> row on approve and redirects back
 ///    here using <c>AuthorizeUrl</c> from the cookie, where this path is then satisfied.
+///    <b>Admin scopes are the exception:</b> when the grant includes a <c>civiti.admin.*</c>
+///    scope, the preference row never counts. Approve sets a one-time
+///    <see cref="AdminApproval"/> cookie for this exact request instead, and only that
+///    satisfies this path, so every admin-scoped code follows the consent page and its warning.
 /// 3. <b>Cookie session + consent (or scopes don't need consent)</b> — apply
 ///    <see cref="AdminScopeFilter"/>, build the OpenIddict <see cref="ClaimsPrincipal"/>, set
 ///    claim destinations, and SignIn so the OpenIddict middleware emits the auth-code redirect.
@@ -33,6 +37,7 @@ public static class AuthorizeEndpoint
         HttpContext httpContext,
         AdminScopeFilter adminScopeFilter,
         ConsentContextProtector consentContextProtector,
+        AdminApprovalProtector adminApprovalProtector,
         CivitiDbContext dbContext,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
@@ -76,7 +81,13 @@ public static class AuthorizeEndpoint
         var filter = await adminScopeFilter.FilterAsync(clientId, role, requestedScopes, cancellationToken);
         var allowedScopes = filter.Allowed.ToList();
 
-        var hasConsent = await HasConsentForScopesAsync(dbContext, supabaseUserId, clientId, allowedScopes, cancellationToken);
+        // A code carrying an admin scope needs the admin's approval of this very request, just
+        // given on /Consent; a remembered McpUserClientPreference row never covers it. The admin
+        // clients' ids are public and claude-ai-admin's code goes to claude.ai, so with remembered
+        // consent a link someone else started would be approved silently (auth-design.md §9).
+        var hasConsent = AdminApproval.IncludesAdminScope(allowedScopes)
+            ? ConsumeAdminApproval(httpContext, adminApprovalProtector, supabaseUserId, clientId, oidcRequest, allowedScopes, logger)
+            : await HasConsentForScopesAsync(dbContext, supabaseUserId, clientId, allowedScopes, cancellationToken);
         if (!hasConsent)
         {
             // Path 2 — drive the user through the consent screen, which will bounce back here
@@ -93,7 +104,8 @@ public static class AuthorizeEndpoint
                 State: oidcRequest.State,
                 AllowedScopes: allowedScopes,
                 IssuedAtUnix: DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
-                Nonce: Guid.NewGuid().ToString("N"));
+                Nonce: Guid.NewGuid().ToString("N"),
+                CodeChallenge: oidcRequest.CodeChallenge);
             httpContext.Response.Cookies.Append(
                 AuthEndpointConstants.ConsentContextCookie,
                 consentContextProtector.Protect(ctx),
@@ -154,6 +166,42 @@ public static class AuthorizeEndpoint
             supabaseUserId, string.Join(',', allowedScopes));
 
         return Results.SignIn(principal, authenticationScheme: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
+    }
+
+    /// <summary>
+    /// Reads and always deletes the <see cref="AdminApproval"/> cookie, then reports whether it
+    /// covers this request. Deleting it on every read keeps it single-use, so it can't approve a
+    /// second request, even one that would match.
+    /// </summary>
+    private static bool ConsumeAdminApproval(
+        HttpContext httpContext,
+        AdminApprovalProtector protector,
+        string supabaseUserId,
+        string clientId,
+        OpenIddictRequest oidcRequest,
+        IReadOnlyCollection<string> allowedScopes,
+        ILogger logger)
+    {
+        if (!httpContext.Request.Cookies.TryGetValue(AuthEndpointConstants.AdminApprovalCookie, out var raw)
+            || string.IsNullOrEmpty(raw))
+        {
+            return false;
+        }
+
+        httpContext.Response.Cookies.Delete(
+            AuthEndpointConstants.AdminApprovalCookie,
+            new CookieOptions { Path = AuthEndpointConstants.AuthorizePath });
+
+        var approval = protector.Unprotect(raw);
+        var covers = approval is not null && approval.Covers(
+            supabaseUserId, clientId, oidcRequest.RedirectUri, oidcRequest.State, oidcRequest.CodeChallenge, allowedScopes);
+        if (!covers)
+        {
+            logger.LogWarning(
+                "/authorize: admin approval cookie present but doesn't cover this request (client {ClientId}); asking for consent again",
+                clientId);
+        }
+        return covers;
     }
 
     private static async Task<bool> HasConsentForScopesAsync(

@@ -60,17 +60,18 @@
 | Host | Role |
 | --- | --- |
 | `Civiti.Api` | REST backend. Serves the Angular app and future mobile clients. Continues to validate Supabase JWTs directly — unchanged auth path. |
-| `Civiti.Mcp` | MCP Resource Server. Hosts `/mcp` (OAuth bearer required) and `/mcp/public` (anonymous). Validates tokens minted by Civiti.Auth. See [`tool-inventory.md`](tool-inventory.md). |
+| `Civiti.Mcp` | MCP Resource Server. Hosts `/mcp` and `/mcp/admin` (OAuth bearer required) and `/mcp/public` (anonymous). Validates tokens minted by Civiti.Auth. See [`tool-inventory.md`](tool-inventory.md). |
 | `Civiti.Auth` | OAuth 2.1 Authorization Server (OpenIddict). Login delegation to Supabase, consent UI, token issuance and rotation, revocation, MCP-session lifecycle. See [`auth-design.md`](auth-design.md). |
 
-### Two MCP transports
+### MCP transports
 
-`Civiti.Mcp` exposes two endpoints on the same process:
+`Civiti.Mcp` exposes three endpoints on the same process:
 
 - **`/mcp`** — OAuth 2.1 bearer required. Full tool surface, scoped by granted OAuth scope. See [`auth-design.md`](auth-design.md).
+- **`/mcp/admin`** — the same, for admins: its discovery asks clients to request the admin scopes too. See [`auth-design.md` §9](auth-design.md#9-admin-specific-hardening).
 - **`/mcp/public`** — no auth. Mirrors the existing anonymous REST surface (issue browsing, authority directory, petition-counter bump). IP-rate-limited. See [`tool-inventory.md` §1](tool-inventory.md#1-public-anonymous-tools).
 
-Both endpoints serve the same tool classes from `Civiti.Mcp/Tools`, which call `Civiti.Application` services; the difference is whether the request carries a validated token. The public endpoint exists so an AI agent can help an unauthenticated visitor browse Civiti and draft a petition without being signed up — it is the MCP equivalent of visiting civiti.ro anonymously.
+All three endpoints serve the same tool classes from `Civiti.Mcp/Tools`, which call `Civiti.Application` services; the difference is whether the request carries a validated token. The public endpoint exists so an AI agent can help an unauthenticated visitor browse Civiti and draft a petition without being signed up — it is the MCP equivalent of visiting civiti.ro anonymously.
 
 ### Why not embed MCP into Civiti.Api?
 
@@ -109,7 +110,7 @@ N host projects on top.
 | Host | Contents | References |
 | --- | --- | --- |
 | `Civiti.Api` | `Program.cs`, `Endpoints/**`, Swagger examples, REST-specific middleware. Shrunk from today's monolith. | `Civiti.Application` + `Civiti.Infrastructure` |
-| `Civiti.Mcp` *(new)* | `Program.cs`, MCP tool handlers, both transports (`/mcp` + `/mcp/public`), OpenIddict Validation setup, protected-resource metadata endpoint. | `Civiti.Application` + `Civiti.Infrastructure` |
+| `Civiti.Mcp` *(new)* | `Program.cs`, MCP tool handlers, all three transports (`/mcp`, `/mcp/admin`, `/mcp/public`), OpenIddict Validation setup, protected-resource metadata endpoint. | `Civiti.Application` + `Civiti.Infrastructure` |
 | `Civiti.Auth` *(new)* | `Program.cs`, OpenIddict Server setup, consent Razor Pages, Supabase login delegation, `McpSessions` management, revocation endpoints. | `Civiti.Application` + `Civiti.Infrastructure` |
 
 ### Rules for the extraction PR
