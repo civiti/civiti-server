@@ -39,6 +39,10 @@ namespace Civiti.Auth.Authentication;
 /// The request's PKCE challenge. Copied into the <see cref="FreshApproval"/> that Approve sets
 /// when the grant includes an admin scope, so the approval only covers this one flow.
 /// </param>
+/// <param name="StrippedAdminScopes">
+/// Admin scopes the client asked for that <c>AdminScopeFilter</c> removed at /authorize, so the
+/// page can say they can't be granted. Display only; the page re-runs the filter for decisions.
+/// </param>
 public sealed record ConsentContext(
     string AuthorizeUrl,
     string ClientId,
@@ -47,7 +51,8 @@ public sealed record ConsentContext(
     IReadOnlyList<string> AllowedScopes,
     long IssuedAtUnix,
     string Nonce,
-    string? CodeChallenge = null);
+    string? CodeChallenge = null,
+    IReadOnlyList<string>? StrippedAdminScopes = null);
 
 public sealed class ConsentContextProtector(IDataProtectionProvider provider)
 {

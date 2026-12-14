@@ -110,7 +110,9 @@ public static class AuthorizeEndpoint
                 AllowedScopes: allowedScopes,
                 IssuedAtUnix: DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
                 Nonce: Guid.NewGuid().ToString("N"),
-                CodeChallenge: oidcRequest.CodeChallenge);
+                CodeChallenge: oidcRequest.CodeChallenge,
+                // Only the admin ones: unknown names in Stripped could be anything a client sent.
+                StrippedAdminScopes: filter.Stripped.Where(s => FreshApproval.IncludesAdminScope([s])).ToList());
             httpContext.Response.Cookies.Append(
                 AuthEndpointConstants.ConsentContextCookie,
                 consentContextProtector.Protect(ctx),

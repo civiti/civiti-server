@@ -43,6 +43,7 @@ public sealed class FreshApprovalFlowTests : IDisposable
     private readonly ConsentContextProtector _consentProtector;
     private readonly FreshApprovalProtector _approvalProtector;
     private readonly AdminScopeFilter _filter;
+    private readonly Mock<IOpenIddictApplicationManager> _manager = new();
 
     public FreshApprovalFlowTests()
     {
@@ -50,7 +51,7 @@ public sealed class FreshApprovalFlowTests : IDisposable
         _approvalProtector = new FreshApprovalProtector(_dataProtection);
 
         // claude-ai-admin is flagged for admin scopes; claude-ai and the DCR client aren't.
-        var manager = new Mock<IOpenIddictApplicationManager>();
+        var manager = _manager;
         manager.Setup(m => m.FindByClientIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
             .Returns((string id, CancellationToken _) => new ValueTask<object?>(id));
         manager.Setup(m => m.GetPropertiesAsync(It.IsAny<object>(), It.IsAny<CancellationToken>()))
@@ -358,6 +359,29 @@ public sealed class FreshApprovalFlowTests : IDisposable
         var ctx = _consentProtector.Unprotect(Uri.UnescapeDataString(
             SetCookie(firstContext, AuthEndpointConstants.ConsentContextCookie)!.Split('=', 2)[1]))!;
         ctx.AllowedScopes.Should().BeEquivalentTo("civiti.read", "civiti.write", "civiti.admin.write");
+    }
+
+    [Fact]
+    public async Task TheConsentPage_SaysWhichAdminScopesCannotBeGranted()
+    {
+        // An admin who added /mcp/admin without the claude-ai-admin client id: claude.ai
+        // registered itself, asked for all four scopes, and /authorize stripped the admin ones.
+        var (first, firstContext) = await AuthorizeAsync(Request("s", "c", string.Join(' ', AllFour), DcrClientId));
+        ShouldGoToConsent(first);
+
+        var context = new DefaultHttpContext { User = SessionUser() };
+        context.Request.Headers.Cookie = SetCookie(firstContext, AuthEndpointConstants.ConsentContextCookie)!;
+        await using var db = _db.CreateContext();
+        var model = new ConsentModel(_manager.Object, _filter, _consentProtector, _approvalProtector, db, NullLogger<ConsentModel>.Instance)
+        {
+            PageContext = new PageContext { HttpContext = context }
+        };
+
+        (await model.OnGetAsync(CancellationToken.None)).Should().BeOfType<PageResult>();
+
+        model.Scopes.Select(s => s.Name).Should().BeEquivalentTo("civiti.read", "civiti.write");
+        model.StrippedScopes.Should().BeEquivalentTo("civiti.admin.read", "civiti.admin.write");
+        model.GrantsAdminScopes.Should().BeFalse();
     }
 
     [Fact]

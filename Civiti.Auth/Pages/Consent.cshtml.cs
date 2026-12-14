@@ -105,7 +105,12 @@ public sealed class ConsentModel(
             ctx.ClientId, userRole, ctx.AllowedScopes, cancellationToken);
 
         Scopes = filterResult.Allowed.Select(ScopeDescriptor.For).ToList();
-        StrippedScopes = filterResult.Stripped;
+        // /authorize already filtered ctx.AllowedScopes, so what it stripped travels in the
+        // context; re-filtering here only catches a change during the cookie's 10 minutes.
+        StrippedScopes = (ctx.StrippedAdminScopes ?? [])
+            .Concat(filterResult.Stripped.Where(s => FreshApproval.IncludesAdminScope([s])))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
         return Page();
     }
 

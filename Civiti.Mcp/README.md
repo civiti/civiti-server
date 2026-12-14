@@ -131,7 +131,7 @@ Only accounts whose Supabase role is `admin` get admin scopes, whatever the clie
 
 The admin connector serves the citizen tools too, so one connector is enough. On a plan that allows a single custom connector, replace the citizen one with it. Each admin connects separately with their own account.
 
-If the connector shows no admin tools, the consent page will have said the admin scopes "cannot be granted": the connector was added without the `claude-ai-admin` client ID (claude.ai registered itself instead), or the account isn't an admin.
+If the connector shows no admin tools, it was added without the `claude-ai-admin` client ID (claude.ai registered itself instead), or the account isn't an admin. The consent page, when it appears, then lists no "(admin)" permissions and says the admin scopes "cannot be granted". A connector that registered itself and was approved before may reconnect without showing the page at all.
 
 ## Tools
 
