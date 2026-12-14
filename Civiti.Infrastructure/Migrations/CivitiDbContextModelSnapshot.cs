@@ -741,6 +741,25 @@ namespace Civiti.Infrastructure.Migrations
                     b.ToTable("IssueVotes");
                 });
 
+            modelBuilder.Entity("Civiti.Domain.Entities.McpAdminAccess", b =>
+                {
+                    b.Property<Guid>("UserProfileId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("UpdatedByUserProfileId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("UserProfileId");
+
+                    b.ToTable("McpAdminAccess", (string)null);
+                });
+
             modelBuilder.Entity("Civiti.Domain.Entities.McpSession", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1615,6 +1634,15 @@ namespace Civiti.Infrastructure.Migrations
                     b.Navigation("Issue");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Civiti.Domain.Entities.McpAdminAccess", b =>
+                {
+                    b.HasOne("Civiti.Domain.Entities.UserProfile", null)
+                        .WithMany()
+                        .HasForeignKey("UserProfileId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Civiti.Domain.Entities.PushToken", b =>

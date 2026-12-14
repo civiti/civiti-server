@@ -14,6 +14,7 @@ using Civiti.Infrastructure.Services;
 using Civiti.Infrastructure.Services.AdminNotify;
 using Civiti.Infrastructure.Services.Claude;
 using Civiti.Infrastructure.Services.Email;
+using Civiti.Infrastructure.Services.McpAdmin;
 using Civiti.Infrastructure.Services.Moderation;
 using Civiti.Infrastructure.Services.NotificationOutbox;
 using Civiti.Infrastructure.Services.Supabase;
@@ -282,6 +283,11 @@ builder.Services.AddScoped<IMcpCitizenContext, McpCitizenContext>();
 builder.Services.AddScoped<IContentModerationService, OpenAIModerationService>();
 builder.Services.AddScoped<ICommentService, CommentService>();
 builder.Services.AddScoped<IReportService, ReportService>();
+// §3 admin tools. IMcpAdminContext is the only admin gate (auth-design.md §9); it reads the
+// per-admin opt-in through IMcpAdminAccessReader on every call. Civiti.Mcp never writes the
+// opt-in: Civiti.Api's admin endpoint does.
+builder.Services.AddScoped<IMcpAdminAccessReader, McpAdminAccessReader>();
+builder.Services.AddScoped<IMcpAdminContext, McpAdminContext>();
 
 // Rate limiting per tool-inventory.md §1 `read.public` class: 30 requests / min per source IP.
 // Defense-in-depth on top of the service-layer per-IP cooldowns — an attacker still has to pay
@@ -316,6 +322,9 @@ builder.Services.AddRateLimiter(rateLimiter =>
 var mcpSerializerOptions = UntrustedAwareSerializerOptions.Build();
 builder.Services.AddMcpServer()
     .WithHttpTransport(o => o.Stateless = true)
+    // Hides admin tools from tools/list for tokens without an admin scope. Visibility only:
+    // calls are decided by IMcpAdminContext inside each tool.
+    .WithRequestFilters(filters => filters.AddListToolsFilter(McpAdminToolVisibility.Filter))
     .WithTools<PublicIssueTools>(mcpSerializerOptions)
     .WithTools<PublicAuthorityTools>(mcpSerializerOptions)
     .WithTools<PublicGamificationTools>(mcpSerializerOptions)

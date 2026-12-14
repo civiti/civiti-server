@@ -414,7 +414,10 @@ builder.Services.AddHostedService<Civiti.Auth.Startup.ClientAllowListSeeder>();
 
 // Background sweep — every 5 minutes, re-validates active admin-scoped sessions against the
 // upstream Supabase user. Closes the gap between refresh-token rotations for long-lived
-// sessions where a user might be demoted from admin without re-authenticating soon.
+// sessions where a user might be demoted from admin without re-authenticating soon. Each pass
+// also revokes admin-scoped sessions whose user has no MCP admin opt-in (auth-design.md §9.1),
+// through the same McpAdminSessionRevoker that Civiti.Api's kill-switch uses.
+builder.Services.AddScoped<Civiti.Infrastructure.Services.McpAdmin.McpAdminSessionRevoker>();
 builder.Services.AddHostedService<Civiti.Auth.Startup.McpSessionRoleRevalidationSweep>();
 
 var app = builder.Build();

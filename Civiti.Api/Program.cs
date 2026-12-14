@@ -19,6 +19,7 @@ using Civiti.Infrastructure.Services.AdminNotify;
 using Civiti.Infrastructure.Services.Claude;
 using Civiti.Infrastructure.Services.Email;
 using Civiti.Infrastructure.Services.Jwks;
+using Civiti.Infrastructure.Services.McpAdmin;
 using Civiti.Infrastructure.Services.Moderation;
 using Civiti.Infrastructure.Services.NotificationOutbox;
 using Civiti.Infrastructure.Services.Poster;
@@ -519,6 +520,15 @@ builder.Services.AddHostedService<PushNotificationSenderBackgroundService>();
 // same as for a notification raised here.
 builder.Services.AddScoped<NotificationOutboxDispatcher>();
 builder.Services.AddHostedService<NotificationOutboxDispatcherService>();
+
+// MCP admin opt-in and its kill-switch (Civiti.Mcp/docs/auth-design.md §9.1). Switching access off
+// revokes the user's admin-scoped MCP refresh tokens, so this host needs OpenIddict's token manager.
+// Core only, over the shared CivitiDbContext: no OpenIddict server or validation runs here, and
+// Civiti.Api's own Supabase JWT authentication is unaffected.
+builder.Services.AddOpenIddict()
+    .AddCore(options => options.UseEntityFrameworkCore().UseDbContext<CivitiDbContext>());
+builder.Services.AddScoped<McpAdminSessionRevoker>();
+builder.Services.AddScoped<IMcpAdminAccessService, McpAdminAccessService>();
 
 // Custom services
 builder.Services.AddScoped<ISupabaseService, SupabaseService>();

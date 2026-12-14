@@ -1,6 +1,7 @@
 using Civiti.Application.Services;
 using Civiti.Infrastructure.Configuration;
 using Civiti.Infrastructure.Data;
+using Civiti.Infrastructure.Services.McpAdmin;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using OpenIddict.Abstractions;
@@ -61,6 +62,12 @@ internal sealed class McpSessionRoleRevalidationSweep(
 
     private async Task RunOnceAsync(CancellationToken cancellationToken)
     {
+        // The MCP admin opt-in lives in our own database, so this check needs neither Supabase nor
+        // SUPABASE_SERVICE_KEY and runs on every pass, including the ones the guard below skips.
+        // It backs up the kill-switch in Civiti.Api (auth-design.md §9.1) for anything that bypassed
+        // it: a direct database change during an incident, a deleted profile.
+        await RevokeSessionsWithoutAdminAccessAsync(cancellationToken);
+
         // Without the Supabase service role key we can't tell "user truly disabled" apart from
         // "we just can't reach the admin endpoint" — and ISupabaseAdminClient.GetUserAsync
         // collapses both into a null return. Without this guard a missing/cleared
@@ -190,6 +197,29 @@ internal sealed class McpSessionRoleRevalidationSweep(
             logger.LogInformation(
                 "McpSession {SessionId} revoked by sweep (sub {Sub}, reason {Reason})",
                 session.Id, session.SupabaseUserId, revokeReason);
+        }
+    }
+
+    private async Task RevokeSessionsWithoutAdminAccessAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var scope = scopeFactory.CreateAsyncScope();
+            var revoker = scope.ServiceProvider.GetRequiredService<McpAdminSessionRevoker>();
+            var revoked = await revoker.RevokeWithoutAdminAccessAsync(cancellationToken);
+            if (revoked > 0)
+            {
+                logger.LogInformation("McpSession sweep revoked {Count} admin-scoped session(s) without MCP admin access", revoked);
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // Must not stop the role re-validation below from running.
+            logger.LogError(ex, "McpSession sweep could not check MCP admin access; continuing with role re-validation");
         }
     }
 }

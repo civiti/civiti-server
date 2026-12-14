@@ -238,5 +238,66 @@ public static class AdminEndpoints
         .WithName("GetAdminActions")
         .WithSummary("Get admin action audit log")
         .Produces<PagedResult<AdminActionResponse>>();
+
+        // GET /api/admin/users/{supabaseUserId}/mcp-admin-access
+        group.MapGet(ApiRoutes.Admin.McpAdminAccess, async (
+            string supabaseUserId,
+            IMcpAdminAccessService accessService,
+            CancellationToken cancellationToken) =>
+        {
+            bool? enabled = await accessService.GetAsync(supabaseUserId, cancellationToken);
+            return enabled is null
+                ? Results.NotFound(new { error = DomainErrors.UserProfileNotFound })
+                : Results.Ok(new { enabled });
+        })
+        .WithName("GetMcpAdminAccess")
+        .WithSummary("Show whether a user may use the admin tools on Civiti MCP")
+        .Produces(StatusCodes.Status200OK)
+        .Produces(StatusCodes.Status404NotFound);
+
+        // PUT /api/admin/users/{supabaseUserId}/mcp-admin-access
+        group.MapPut(ApiRoutes.Admin.McpAdminAccess, async (
+            string supabaseUserId,
+            SetMcpAdminAccessRequest request,
+            IMcpAdminAccessService accessService,
+            ClaimsPrincipal user,
+            CancellationToken cancellationToken) =>
+        {
+            var actorId = user.GetSupabaseUserId();
+            if (string.IsNullOrEmpty(actorId))
+            {
+                return Results.Unauthorized();
+            }
+
+            McpAdminAccessChange change = await accessService.SetAsync(
+                actorId, supabaseUserId, request.Enabled!.Value, cancellationToken);
+
+            return change.Outcome switch
+            {
+                McpAdminAccessChangeOutcome.Success =>
+                    Results.Ok(new { enabled = change.Enabled, revokedSessions = change.RevokedSessions }),
+                McpAdminAccessChangeOutcome.TargetNotFound =>
+                    Results.NotFound(new { error = DomainErrors.UserProfileNotFound }),
+                McpAdminAccessChangeOutcome.CannotEnableForAnotherUser => Results.Problem(
+                    detail: "An admin can switch MCP admin access on only for themselves. Switching it off works for anyone.",
+                    statusCode: StatusCodes.Status403Forbidden,
+                    title: "Forbidden"),
+                _ => Results.Problem(
+                    detail: DomainErrors.UserProfileNotFound,
+                    statusCode: StatusCodes.Status403Forbidden,
+                    title: "Forbidden")
+            };
+        })
+        .WithName("SetMcpAdminAccess")
+        .WithSummary("Switch a user's access to the admin tools on Civiti MCP")
+        .WithDescription(
+            "Opt-in for agent-driven moderation through Civiti MCP (Civiti.Mcp/docs/auth-design.md §9.1). "
+            + "An admin can switch it on only for themselves. Any admin can switch anyone's off, which also revokes "
+            + "every active admin-scoped MCP session that user holds. The MCP admin tools read this value on every call, "
+            + "so switching it off takes effect on the next call even for an access token that is still valid.")
+        .Produces(StatusCodes.Status200OK)
+        .Produces(StatusCodes.Status400BadRequest)
+        .Produces(StatusCodes.Status403Forbidden)
+        .Produces(StatusCodes.Status404NotFound);
     }
 }
