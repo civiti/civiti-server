@@ -180,7 +180,10 @@ public static class LoopbackRedirectUriMatcher
 
     /// <summary>
     /// True when <paramref name="raw"/> parses as an absolute URI whose host is the IPv4
-    /// loopback (<c>127.0.0.1</c>) or IPv6 loopback (<c>::1</c>). Used by both the
+    /// loopback (<c>127.0.0.1</c>), the IPv6 loopback (<c>::1</c>) or <c>localhost</c>. Any
+    /// loopback host matches any other in <see cref="MatchesAsync"/>, so a client registered
+    /// with <c>http://127.0.0.1:0/callback</c> may come back on
+    /// <c>http://localhost:PORT/callback</c>. Used by both the
     /// authorize/token validators and <c>RegisterEndpoint</c> (DCR) so all three apply the
     /// same RFC 8252 §8.3 host check.
     /// </summary>
@@ -211,7 +214,7 @@ public static class LoopbackRedirectUriMatcher
     /// True when <paramref name="raw"/> is acceptable as a DCR registration redirect URI:
     /// either a loopback URI (RFC 8252 §8.3) or an exact match in
     /// <see cref="AllowlistedDcrRedirectUris"/>. The two paths are mutually exclusive in
-    /// practice (loopback URIs are <c>http://127.0.0.1:.../</c> with arbitrary ports;
+    /// practice (loopback URIs are <c>http://127.0.0.1:.../</c> or <c>http://localhost:.../</c> with arbitrary ports;
     /// allowlisted URIs are HTTPS first-party callbacks) so order doesn't matter.
     /// </summary>
     public static bool IsAcceptableDcrRedirectUri(string raw) =>
@@ -248,17 +251,27 @@ public static class LoopbackRedirectUriMatcher
     }
 
     /// <summary>
-    /// Loopback per RFC 8252 §8.3: <c>127.0.0.1</c> or <c>::1</c>. <c>localhost</c> is
-    /// deliberately excluded — the spec recommends against it because it depends on local
-    /// DNS resolution that varies across platforms.
+    /// Loopback per RFC 8252 §8.3: <c>127.0.0.1</c>, <c>::1</c> or <c>localhost</c>.
+    /// RFC 8252 §8.3 calls <c>localhost</c> NOT RECOMMENDED for clients because it depends
+    /// on name resolution, but Claude Code sends <c>http://localhost:PORT/callback</c>
+    /// (its published client metadata lists both <c>localhost</c> and <c>127.0.0.1</c>), and
+    /// Anthropic's connector docs ask servers to match both with the port ignored. Only the
+    /// exact name is accepted: <c>localhost.</c>, <c>*.localhost</c> and anything else that
+    /// merely starts or ends with it are not loopback here.
     /// </summary>
     private static bool TryParseLoopback(string raw, out Uri uri)
     {
         uri = null!;
         if (!Uri.TryCreate(raw, UriKind.Absolute, out var parsed)) return false;
-        if (parsed.HostNameType != UriHostNameType.IPv4 && parsed.HostNameType != UriHostNameType.IPv6) return false;
-        var host = parsed.Host.Trim('[', ']');
-        if (host != "127.0.0.1" && host != "::1") return false;
+        var isLoopback = parsed.HostNameType switch
+        {
+            UriHostNameType.IPv4 => parsed.Host == "127.0.0.1",
+            UriHostNameType.IPv6 => parsed.Host.Trim('[', ']') == "::1",
+            // Uri lowercases the host, so this also covers LOCALHOST.
+            UriHostNameType.Dns => parsed.Host == "localhost",
+            _ => false
+        };
+        if (!isLoopback) return false;
         uri = parsed;
         return true;
     }

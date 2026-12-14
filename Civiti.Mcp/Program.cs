@@ -21,6 +21,7 @@ using Civiti.Infrastructure.Services.Supabase;
 using Civiti.Mcp.Authorization;
 using Civiti.Mcp.Serialization;
 using Civiti.Mcp.Tools;
+using Microsoft.AspNetCore;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using OpenIddict.Validation.AspNetCore;
@@ -74,7 +75,6 @@ builder.Services.AddHttpContextAccessor();
 // CIVITI_AUTH_PUBLIC_ORIGIN.
 var authIssuer = ResolveAuthIssuer(builder);
 var mcpPublicOrigin = ResolveMcpPublicOrigin(builder);
-var resourceMetadataUrl = $"{mcpPublicOrigin}/.well-known/oauth-protected-resource";
 
 builder.Services.AddOpenIddict()
     .AddValidation(options =>
@@ -89,11 +89,21 @@ builder.Services.AddOpenIddict()
         // auto-discover the authorization server (issuer, scopes, …) without out-of-band
         // configuration. OpenIddict.Validation.AspNetCore's AttachWwwAuthenticateHeader
         // (order 50_000) serializes whatever sits on transaction.Response into the header,
-        // so we run *before* it (order 40_000) and seed the parameter.
+        // so we run *before* it (order 40_000) and seed the parameters.
+        //
+        // Each connector points at its own metadata document, and the admin connector also
+        // names the scopes to request (MCP 2025-11-25 scope selection: the challenge's scope
+        // wins over scopes_supported). See McpProtectedResources.
         options.AddEventHandler<ProcessChallengeContext>(handler =>
             handler.UseInlineHandler(context =>
             {
-                context.Response["resource_metadata"] = resourceMetadataUrl;
+                var path = context.Transaction.GetHttpRequest()?.Path ?? PathString.Empty;
+                context.Response["resource_metadata"] = McpProtectedResources.MetadataUrl(mcpPublicOrigin, path);
+                var scope = McpProtectedResources.ChallengeScope(path);
+                if (scope is not null)
+                {
+                    context.Response["scope"] = scope;
+                }
                 return default;
             })
             .SetOrder(40_000));
@@ -477,28 +487,27 @@ app.UseAuthorization();
 // addition, so a 5-minute cache balances client efficiency against propagation lag if we
 // ever do change it.
 var authorizationServer = authIssuer.ToString().TrimEnd('/');
-app.MapGet("/.well-known/oauth-protected-resource", (HttpContext ctx) =>
+app.MapGet(McpProtectedResources.MetadataPath, (HttpContext ctx) =>
 {
     ctx.Response.Headers.CacheControl = "public, max-age=300";
-    return Results.Json(new
-    {
-        resource = $"{mcpPublicOrigin}/mcp",
-        authorization_servers = new[] { authorizationServer },
-        // scopes_supported advertises only the citizen-tier scopes — mirrors the AS-side
-        // hiding in Civiti.Auth/Program.cs RegisterScopes() (PR #135). The admin scopes
-        // (civiti.admin.read/write) are reachable only by allow-listed clients (those don't
-        // read PRM — they're hardcoded), so advertising them here would only mislead DCR
-        // clients (Claude Desktop) which follow the RFC 9728 flow: read PRM first, then
-        // request the advertised scopes. Anything they request gets stripped by
-        // AdminScopeFilter at the AS, but the silent strip is confusing — hide the scopes
-        // from the doc instead so the contract is honest.
-        scopes_supported = new[]
-        {
-            "civiti.read",
-            "civiti.write"
-        },
-        bearer_methods_supported = new[] { "header" }
-    });
+    // scopes_supported advertises only the citizen-tier scopes — mirrors the AS-side
+    // hiding in Civiti.Auth/Program.cs RegisterScopes() (PR #135). Clients that follow the
+    // RFC 9728 flow request what this lists, so advertising the admin scopes here would make
+    // every citizen connector ask for them and have them stripped. They are advertised only
+    // on the admin connector's own document below.
+    return Results.Json(McpProtectedResources.Metadata(mcpPublicOrigin, authorizationServer, adminConnector: false));
+})
+.AllowAnonymous()
+.ExcludeFromDescription()
+.RequireRateLimiting(McpPublicRateLimitPolicy);
+
+// The admin connector's metadata (resource = /mcp/admin), at the RFC 9728 path-inserted URL
+// its 401 points to. Advertising the admin scopes is safe here: Civiti.Auth grants them only
+// to allow-listed clients flagged for admin access, and only to admins (auth-design.md §6).
+app.MapGet(McpProtectedResources.AdminMetadataPath, (HttpContext ctx) =>
+{
+    ctx.Response.Headers.CacheControl = "public, max-age=300";
+    return Results.Json(McpProtectedResources.Metadata(mcpPublicOrigin, authorizationServer, adminConnector: true));
 })
 .AllowAnonymous()
 .ExcludeFromDescription()
@@ -534,11 +543,17 @@ app.MapMcp("/mcp/public").RequireRateLimiting(McpPublicRateLimitPolicy);
 // principal"; per-scope policies land in PR 2 alongside the §2.1 user-scoped tools that
 // need them. Same per-IP rate-limit policy as the public mount for now; PR 2+ may
 // partition by sub for higher per-user ceilings.
-app.MapMcp("/mcp").RequireAuthorization().RequireRateLimiting(McpPublicRateLimitPolicy);
+app.MapMcp(McpProtectedResources.CitizenPath).RequireAuthorization().RequireRateLimiting(McpPublicRateLimitPolicy);
+
+// The admin connector: the same server and tools, behind the same bearer check. It differs
+// only in discovery (its 401 and metadata name the admin scopes), so an admin adds it as a
+// second connector with the claude-ai-admin client id. A token without an admin scope works
+// here too and simply sees no admin tools.
+app.MapMcp(McpProtectedResources.AdminPath).RequireAuthorization().RequireRateLimiting(McpPublicRateLimitPolicy);
 
 var port = Environment.GetEnvironmentVariable("PORT") ?? "8081";
 Log.Information(
-    "Civiti.Mcp starting on port {Port}; /mcp/public (anonymous), /mcp (bearer, issuer={Issuer}, audience={Audience})",
+    "Civiti.Mcp starting on port {Port}; /mcp/public (anonymous), /mcp and /mcp/admin (bearer, issuer={Issuer}, audience={Audience})",
     port, authIssuer, McpResourceIdentifiers.Audience);
 await app.RunAsync($"http://0.0.0.0:{port}");
 return;

@@ -47,6 +47,19 @@ internal static class AuthEndpointConstants
     public const string ConsentPath = "/Consent";
 
     /// <summary>
+    /// The authorization endpoint's path, as mapped in <c>Program.cs</c>. Also the Path of
+    /// <see cref="FreshApprovalCookie"/>.
+    /// </summary>
+    public const string AuthorizePath = "/authorize";
+
+    /// <summary>
+    /// Cookie carrying the Data-Protection-encrypted <c>FreshApproval</c> that <c>/Consent</c>
+    /// sets on Approve when the grant includes an admin scope, and that the next
+    /// <c>/authorize</c> request consumes. Scoped to <see cref="AuthorizePath"/>.
+    /// </summary>
+    public const string FreshApprovalCookie = "civiti_auth_fresh_approval";
+
+    /// <summary>
     /// Env var holding the canonical scheme+host this Civiti.Auth deploy answers on (e.g.
     /// <c>https://civiti-auth-production.up.railway.app</c>). Used to build the
     /// <c>redirect_to</c> URL we hand to Supabase, instead of trusting <c>Request.Host</c>

@@ -2,7 +2,7 @@
 
 The Civiti [MCP](https://modelcontextprotocol.io) server. It lets AI clients such as Claude read civic data from Civiti and, with the user's permission, act on their account.
 
-This page is the technical reference. The setup guide for citizens lives on [civiti.ro/ghid](https://civiti.ro/ghid) and is being added there in civiti/civiti-web#84.
+This page is the technical reference. The setup guide for citizens lives on [civiti.ro/ghid/asistent-ai](https://civiti.ro/ghid/asistent-ai).
 
 ## Production URL
 
@@ -11,6 +11,7 @@ This is the one place the production URL is recorded, so link here rather than c
 | Endpoint | URL |
 | --- | --- |
 | Authenticated | `https://civiti-mcp-production.up.railway.app/mcp` |
+| Admin connector | `https://civiti-mcp-production.up.railway.app/mcp/admin` (see [Connecting as an admin](#connecting-as-an-admin)) |
 | Anonymous | `https://civiti-mcp-production.up.railway.app/mcp/public` |
 
 The service has no custom domain. Last verified on 2026-11-06 with an authenticated tool call through the claude.ai connector.
@@ -24,7 +25,7 @@ flowchart LR
     supabase["Supabase Auth"]
 
     subgraph railway["Railway"]
-        mcp["Civiti.Mcp<br/>/mcp, /mcp/public"]
+        mcp["Civiti.Mcp<br/>/mcp, /mcp/admin, /mcp/public"]
         auth["Civiti.Auth<br/>OAuth 2.1 server"]
         api["Civiti.Api<br/>REST API, runs migrations"]
         db[("Postgres")]
@@ -47,13 +48,15 @@ flowchart LR
 | Path | Access | Purpose |
 | --- | --- | --- |
 | `/mcp` | Bearer token | MCP over stateless Streamable HTTP. |
+| `/mcp/admin` | Bearer token | The same MCP server, for admins: its discovery asks clients to request the admin scopes too. |
 | `/mcp/public` | Anonymous | The same MCP server, without a token. |
-| `/.well-known/oauth-protected-resource` | Anonymous | RFC 9728 discovery document pointing at `Civiti.Auth`. |
+| `/.well-known/oauth-protected-resource` | Anonymous | RFC 9728 discovery document for `/mcp`, pointing at `Civiti.Auth`. Advertises `civiti.read` and `civiti.write`. |
+| `/.well-known/oauth-protected-resource/mcp/admin` | Anonymous | The discovery document for `/mcp/admin`. Also advertises `civiti.admin.read`, `civiti.admin.write` and `offline_access`. |
 | `/api/health` | Anonymous | Database health check, used by Railway. |
 
-Both MCP endpoints list the 23 public and citizen tools; a token with an admin scope also sees the 9 admin tools. On `/mcp/public`, the 7 public tools work and the other 16 return `{ok: false, reason: "unauthenticated"}`. It is read-only apart from `mark_email_sent`, which bumps a public counter.
+All three MCP endpoints list the 23 public and citizen tools; a token with an admin scope also sees the 9 admin tools, on `/mcp` or `/mcp/admin`. On `/mcp/public`, the 7 public tools work and the other 16 return `{ok: false, reason: "unauthenticated"}`. It is read-only apart from `mark_email_sent`, which bumps a public counter.
 
-On `/mcp`, a request without a token gets `401` with a `WWW-Authenticate` header pointing at the discovery document, and that is how clients find `Civiti.Auth`.
+On `/mcp`, a request without a token gets `401` with a `WWW-Authenticate` header pointing at the discovery document, and that is how clients find `Civiti.Auth`. On `/mcp/admin`, the header points at that endpoint's own document and also carries `scope="civiti.read civiti.write civiti.admin.read civiti.admin.write offline_access"`, which Claude requests as given. `offline_access` is there so a client that requests exactly that list still gets a refresh token. Tokens work on both endpoints.
 
 Browser-based clients are limited by CORS to `https://claude.ai` and `https://claude.com`, on both `Civiti.Mcp` and `Civiti.Auth`.
 
@@ -61,14 +64,14 @@ Browser-based clients are limited by CORS to `https://claude.ai` and `https://cl
 
 | Limit | Applies to | Enforced in |
 | --- | --- | --- |
-| 30 requests per minute, per source IP | `/mcp`, `/mcp/public`, the discovery document and `/api/health` | `Civiti.Mcp/Program.cs` |
+| 30 requests per minute, per source IP | `/mcp`, `/mcp/admin`, `/mcp/public`, both discovery documents and `/api/health` | `Civiti.Mcp/Program.cs` |
 | 20 requests per 24 hours, per source IP | `POST /register` | `Civiti.Auth/Program.cs` |
 | 1 call per hour, per IP, per issue | `mark_email_sent` | `IssueService` |
 | 10 fresh compositions per minute, per user | `generate_petition_body` | `ClaudeEnhancementService` |
 | 1 comment per 10 seconds, per user, per issue | `add_comment` | `CommentService` |
 | 10 per minute and 60 per hour, per admin, for each of propose and confirm | `propose_*`, `confirm_admin_action` | `AdminWriteRateLimits`, in process |
 
-- **The 30-per-minute limit is a single shared budget.** All four routes draw on the same counter, so `401` responses and discovery requests use it up too. CORS preflights don't count. It is a fixed window, not a sliding one.
+- **The 30-per-minute limit is a single shared budget.** All of these routes draw on the same counter, so `401` responses and discovery requests use it up too, and an admin connector shares it with citizen traffic from the same IP. CORS preflights don't count. It is a fixed window, not a sliding one.
 - **It is per IP, not per user.** Everyone behind one IP shares the budget. Per-user limits are tracked in #118.
 - **Hitting a limit returns `429` with an empty body and no `Retry-After` header**, so wait for the window to end. On `/register`, rejected requests count too.
 
@@ -81,7 +84,7 @@ No other `Civiti.Auth` endpoint is rate-limited. The client IP comes from `X-For
 1. **Discovery.** The client follows the `401` to the discovery document, then to `Civiti.Auth`'s OAuth metadata.
 2. **Registration.** The client registers at `POST /register` (Dynamic Client Registration, in `RegisterEndpoint.cs`).
 3. **Sign-in.** `/authorize` sends the user to `/Login`, for Google or email and password through Supabase. `Civiti.Auth` keeps the user's identity and discards the Supabase token.
-4. **Consent.** `/Consent` shows the client, the scopes and a privacy notice. It is all-or-nothing, and the decision is stored per user and client.
+4. **Consent.** `/Consent` shows the client, the scopes and a privacy notice. It is all-or-nothing, and the decision is stored per user and client, except that a grant including an admin scope, or any grant to a shared allow-listed client such as `claude-ai-admin`, needs approval every time.
 5. **Tokens.** The client redeems the code at `/token` with PKCE.
 6. **Calls.** `Civiti.Mcp` checks the JWT against `Civiti.Auth`'s signing keys, with no database call.
 7. **Refresh.** Each refresh re-checks the user against Supabase and rotates the refresh token.
@@ -96,15 +99,11 @@ No other `Civiti.Auth` endpoint is rate-limited. The client IP comes from `X-For
 **Scopes.** Clients get `civiti.read`, `civiti.write` and `offline_access`. See the [tool inventory](docs/tool-inventory.md) for what each tool needs.
 
 **Registration guardrails.**
-- Redirect URIs must be loopback (`127.0.0.1` or `::1`, any port) or exactly `https://claude.ai/api/mcp/auth_callback`.
+- Redirect URIs must be loopback (`127.0.0.1`, `::1` or `localhost`, any port) or exactly `https://claude.ai/api/mcp/auth_callback`.
 - At most 10 redirect URIs, and a client name of at most 200 characters.
 - Clients are public, so PKCE is required. They show as "Unverified" on the consent screen.
 
-**Admin scopes.** `AdminScopeFilter` strips `civiti.admin.*` unless the client is allow-listed with admin access (`claude-desktop` or `claude-code`) and the user's Supabase role is `admin`. Registered clients never qualify.
-
-The admin tools also need the admin role claim and the admin's own MCP admin access switched on, which is read on every call. An admin switches theirs on with `PUT /api/admin/users/{their Supabase id}/mcp-admin-access` and `{"enabled": true}` on Civiti.Api. Any admin can switch anyone's off, which also revokes that user's admin-scoped sessions.
-
-**No client can obtain the admin scopes yet.** Claude Desktop and claude.ai register through DCR, Claude Code calls back on `localhost`, and discovery doesn't advertise the scopes. See [`docs/auth-design.md` §9](docs/auth-design.md#9-admin-specific-hardening).
+**Admin scopes.** `AdminScopeFilter` strips `civiti.admin.*` unless the client is allow-listed with admin access (`claude-ai-admin` or `claude-code`) and the user's Supabase role is `admin`. Registered clients never qualify. It also drops any scope name it doesn't know exactly, and `Civiti.Mcp` compares scope names exactly too. The admin tools also need the admin role claim and the admin's own MCP admin access switched on, which is read on every call. See [Connecting as an admin](#connecting-as-an-admin).
 
 **Revocation.** Clients can call `POST /revoke`, which stops further refreshes. An access token that was already issued keeps working for up to 15 minutes, because `Civiti.Mcp` doesn't ask `Civiti.Auth` about each call. A background job also revokes sessions with admin scopes when the user stops being an admin. Users have no page to see or revoke connections yet.
 
@@ -114,11 +113,25 @@ The admin tools also need the admin role claim and the admin's own MCP admin acc
 | --- | --- | --- |
 | claude.ai | Registers itself, using the claude.ai callback | **Verified** end to end |
 | Claude Desktop | Registers itself, using the claude.ai callback | **Verified** end to end |
-| Claude Code | Registers itself, using a loopback callback | Should work, untested |
+| Claude Code | Registers itself, calling back on `http://localhost:<port>/callback` | Accepted since `localhost` callbacks were allowed (2026-12); not yet verified end to end |
 | Cursor | Allow-listed, but registration rejects its redirect URI | Not expected to work |
 | ChatGPT | Allow-listed, but registration rejects its redirect URI | Not expected to work |
 
-Allow-listed entries come from `Civiti.Auth/Startup/ClientAllowListSeeder.cs`. A client only uses one if it is configured with that exact `client_id`, and the `cursor` and `chatgpt-connector` redirect URIs there are unconfirmed. Any other client that uses a loopback callback can register itself the same way as Claude Code.
+Allow-listed entries come from `Civiti.Auth/Startup/ClientAllowListSeeder.cs`. A client only uses one if it is configured with that exact `client_id`, and the `cursor` and `chatgpt-connector` redirect URIs there are unconfirmed. Any other client that uses a loopback callback can register itself the same way as Claude Code. A claude.ai connector added in claude.ai also appears in Claude Desktop, the mobile apps and Claude Code signed in with a claude.ai account, because claude.ai holds its tokens.
+
+## Connecting as an admin
+
+Only accounts whose Supabase role is `admin` get admin scopes, whatever the client. Everyone else connecting this way gets the citizen tools.
+
+1. **Switch on your MCP admin access first.** Call `PUT /api/admin/users/{your Supabase id}/mcp-admin-access` on Civiti.Api with `{"enabled": true}` and your own Supabase access token. Only you can switch yours on; any admin can switch anyone's off, which also revokes that user's admin-scoped sessions at once. If you connect before switching it on, the five-minute sweep in Civiti.Auth revokes the connection and you have to connect again.
+2. **Add the admin connector.**
+   - **claude.ai** (and through it Claude Desktop, mobile and Claude Code with a claude.ai login): Customize → Connectors → Add custom connector. Enter the `/mcp/admin` URL from [Production URL](#production-url). Under **OAuth client**, choose **Your own OAuth client**, enter `claude-ai-admin` as the client ID and leave the secret blank. claude.ai can't change these settings after the connector is added; remove it and add it again to fix them.
+   - **Claude Code without a claude.ai login:** `claude mcp add --transport http --client-id claude-code civiti-admin <production origin>/mcp/admin`.
+3. **Sign in and approve.** The consent page lists the admin permissions and warns you to approve only a connection you started yourself. It appears every time the connector signs in from scratch, even after you've approved it before, because a remembered approval never covers admin scopes. Token refreshes don't need it.
+
+The admin connector serves the citizen tools too, so one connector is enough. On a plan that allows a single custom connector, replace the citizen one with it. Each admin connects separately with their own account.
+
+If the connector shows no admin tools, it was added without the `claude-ai-admin` client ID (claude.ai registered itself instead), or the account isn't an admin. The consent page, when it appears, then lists no "(admin)" permissions and says the admin scopes "cannot be granted". A connector that registered itself and was approved before may reconnect without showing the page at all.
 
 ## Tools
 
@@ -212,6 +225,8 @@ What a client or user sees, and what it means:
 | `This consent form is stale. Restart the OAuth flow.` (`400`) | A second sign-in started in another tab | Connect again, in one tab. |
 | `no_civiti_account` (`403`) after sign-in | The account has no Civiti profile | Sign up on civiti.ro first. |
 | `invalid_redirect_uri` from `/register` | The client's callback isn't loopback or the claude.ai callback | See [Supported clients](#supported-clients). |
+| The admin connector connects but shows no admin tools | It was added without the `claude-ai-admin` client ID, so claude.ai registered itself and the admin scopes were stripped; or the account isn't an admin | Remove the connector and add it again as in [Connecting as an admin](#connecting-as-an-admin). |
+| The admin connector stops working a few minutes after connecting | MCP admin access was off, so the sweep revoked the connection | Switch it on, then connect again. |
 | `invalid_grant`, "The upstream user no longer exists." on every refresh, so the client signs in again every 15 minutes | `SUPABASE_SERVICE_KEY` is missing on `Civiti-Auth`, or the user really was deleted | Check the startup log for `SUPABASE_SERVICE_KEY is not set`, then set the key. Without it, the admin session sweep is skipped too. |
 | `invalid_grant`, "Could not revalidate the upstream user." | Supabase was unreachable, and refresh fails closed | Sign in again once Supabase recovers. |
 | `invalid_grant` with `ID2004` right after a deploy | An `OIDC_*` key changed | Everyone signs in once. If it wasn't deliberate, restore the old key. |

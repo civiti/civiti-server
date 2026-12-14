@@ -170,6 +170,7 @@ builder.Services.AddAuthentication(AuthEndpointConstants.CookieScheme)
 
 builder.Services.AddSingleton<SupabasePkceStateProtector>();
 builder.Services.AddSingleton<ConsentContextProtector>();
+builder.Services.AddSingleton<FreshApprovalProtector>();
 builder.Services.AddSingleton<SupabaseTokenValidator>();
 builder.Services.AddScoped<SupabaseLoginCompletion>();
 builder.Services.AddScoped<AdminScopeFilter>();
@@ -228,8 +229,9 @@ builder.Services.AddOpenIddict()
         // advertises (see RegisterEndpoint).
         //
         // The admin scopes (civiti.admin.read/write) are reachable only by allow-listed
-        // clients that carry the explicit Permissions.Prefixes.Scope + civiti.admin.* grants
-        // from ClientAllowListSeeder; they remain valid scope names at runtime via
+        // clients flagged for admin access in ClientAllowListSeeder (claude-ai-admin,
+        // claude-code), and are advertised only by Civiti.Mcp's /mcp/admin connector
+        // metadata, never here (auth-design.md §9); they remain valid scope names at runtime via
         // AcceptAnonymousScopes() below. Without this split, Claude Desktop's connector
         // discovers all four civiti scopes from the doc, requests them, and OpenIddict's
         // ValidateScopePermissions rejects with invalid_request / ID2051 — because DCR
@@ -270,13 +272,14 @@ builder.Services.AddOpenIddict()
         // AdminScopeFilter.FilterAsync, its three call sites, or this option toggle must be
         // reviewed together.
         //
-        // CAUTION 2: IgnoreScopePermissions() bypasses the gate for ALL scopes, not just
-        // admin. AdminScopeFilter only enforces the static AdminScopes set
-        // ({civiti.admin.read, civiti.admin.write}). If a new privileged scope is ever
-        // introduced (e.g. civiti.moderator.write, civiti.billing.read), it must be added to
-        // AdminScopeFilter.AdminScopes at the same time — otherwise DCR clients could request
-        // and receive it without any per-client check, since OpenIddict's gate is bypassed
-        // and AdminScopeFilter wouldn't recognize the scope as needing protection.
+        // CAUTION 2: IgnoreScopePermissions() and DisableScopeValidation() bypass OpenIddict's
+        // checks for ALL scopes, not just admin. AdminScopeFilter therefore also drops every
+        // scope name outside its KnownScopes set, matched exactly: without that, a name such as
+        // "\tciviti.admin.read" passed every gate here as an unknown scope and a consumer that
+        // trimmed it read it as admin (fixed 2026-12). A new scope must be added to
+        // AdminScopeFilter.KnownScopes, and if privileged (e.g. civiti.moderator.write) to
+        // AdminScopeFilter.AdminScopes as well — otherwise it is either dropped or, worse,
+        // granted to DCR clients without any per-client check.
         options.IgnoreScopePermissions();
 
         // RFC 8707: Claude Desktop and other remote MCP clients send

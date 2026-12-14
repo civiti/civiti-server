@@ -39,6 +39,7 @@ public sealed class ConsentModel(
     IOpenIddictApplicationManager applicationManager,
     AdminScopeFilter adminScopeFilter,
     ConsentContextProtector consentContextProtector,
+    FreshApprovalProtector freshApprovalProtector,
     CivitiDbContext dbContext,
     ILogger<ConsentModel> logger) : PageModel
 {
@@ -51,6 +52,17 @@ public sealed class ConsentModel(
     public IReadOnlyList<ScopeDescriptor> Scopes { get; set; } = [];
 
     public IReadOnlyList<string> StrippedScopes { get; set; } = [];
+
+    /// <summary>True when the approved token would carry an admin scope.</summary>
+    public bool GrantsAdminScopes => FreshApproval.IncludesAdminScope(Scopes.Select(s => s.Name));
+
+    /// <summary>
+    /// True when this approval covers only this one request (<see cref="FreshApproval.IsRequired"/>).
+    /// The page then warns to approve only a connection the user started themselves: anyone can
+    /// send a link they began in their own Claude account, and approving it would hand that
+    /// account the user's access.
+    /// </summary>
+    public bool RequiresFreshApproval => FreshApproval.IsRequired(ClientId, Scopes.Select(s => s.Name));
 
     // OnGet renders this to a hidden field; the POST handlers check it matches the cookie's
     // nonce. Keeps two simultaneous /authorize flows in the same browser (e.g. two tabs for
@@ -93,7 +105,12 @@ public sealed class ConsentModel(
             ctx.ClientId, userRole, ctx.AllowedScopes, cancellationToken);
 
         Scopes = filterResult.Allowed.Select(ScopeDescriptor.For).ToList();
-        StrippedScopes = filterResult.Stripped;
+        // /authorize already filtered ctx.AllowedScopes, so what it stripped travels in the
+        // context; re-filtering here only catches a change during the cookie's 10 minutes.
+        StrippedScopes = (ctx.StrippedAdminScopes ?? [])
+            .Concat(filterResult.Stripped.Where(s => FreshApproval.IncludesAdminScope([s])))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
         return Page();
     }
 
@@ -145,6 +162,21 @@ public sealed class ConsentModel(
         await UpsertPreferenceAsync(supabaseUserId, ctx.ClientId, grantedScopes, cancellationToken);
 
         DeleteContextCookie();
+
+        // For admin scopes and shared-relay clients, /authorize issues the code only against a
+        // fresh approval of this exact request, never against the preference row just stored
+        // (FreshApproval explains why).
+        if (FreshApproval.IsRequired(ctx.ClientId, grantedScopes))
+        {
+            SetFreshApprovalCookie(new FreshApproval(
+                SupabaseUserId: supabaseUserId,
+                ClientId: ctx.ClientId,
+                RedirectUri: ctx.RedirectUri,
+                State: ctx.State,
+                CodeChallenge: ctx.CodeChallenge,
+                Scopes: grantedScopes,
+                IssuedAtUnix: DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
+        }
 
         logger.LogInformation(
             "Consent granted: sub {Sub}, client {ClientId}, scopes={Scopes}",
@@ -215,6 +247,23 @@ public sealed class ConsentModel(
             return null;
         }
         return consentContextProtector.Unprotect(protectedCtx);
+    }
+
+    private void SetFreshApprovalCookie(FreshApproval approval)
+    {
+        Response.Cookies.Append(
+            AuthEndpointConstants.FreshApprovalCookie,
+            freshApprovalProtector.Protect(approval),
+            new CookieOptions
+            {
+                HttpOnly = true,
+                // Lax, like the consent cookie: the redirect back to /authorize is same-site, and
+                // Lax keeps the cookie off cross-site POSTs.
+                SameSite = SameSiteMode.Lax,
+                Secure = Request.IsHttps,
+                Path = AuthEndpointConstants.AuthorizePath,
+                MaxAge = FreshApprovalProtector.MaxAge,
+            });
     }
 
     private void DeleteContextCookie()

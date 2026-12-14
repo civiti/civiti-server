@@ -45,14 +45,15 @@ Three .NET services in one solution, referencing the shared class libraries
 pointing at `Civiti.Auth`. MCP clients discover the AS from there and
 proceed normally.
 
-### Two MCP endpoints
+### MCP endpoints
 
-`Civiti.Mcp` exposes two transport endpoints:
+`Civiti.Mcp` exposes three transport endpoints:
 
 - **`/mcp`** — OAuth 2.1 bearer required on every request.
+- **`/mcp/admin`** — the same server, bearer required, for admins. It differs from `/mcp` only in discovery: its own protected resource metadata (`/.well-known/oauth-protected-resource/mcp/admin`) and a `401` that names the admin scopes (§9).
 - **`/mcp/public`** — no auth. Lists the same tools, but those that need a token fail closed, so only the public ones work (see [`tool-inventory.md` §1](tool-inventory.md#1-public-anonymous-tools)). IP-based rate limiting. No session, no consent flow, no OAuth discovery.
 
-The public endpoint exists to mirror the already-public surface of `Civiti.Api` (`GET /api/issues`, `GET /api/authorities`, `POST /api/issues/{id}/email-sent`, …) so AI agents can help unauthenticated users browse civic data and draft petitions without requiring signup. Everything in this document from §3 onward applies to `/mcp` only.
+The public endpoint exists to mirror the already-public surface of `Civiti.Api` (`GET /api/issues`, `GET /api/authorities`, `POST /api/issues/{id}/email-sent`, …) so AI agents can help unauthenticated users browse civic data and draft petitions without requiring signup. Everything in this document from §3 onward applies to the bearer endpoints, `/mcp` and `/mcp/admin`.
 
 ## 3. Why OpenIddict
 
@@ -180,27 +181,31 @@ This is the same security model every major third-party OAuth provider uses for 
 
 | `client_id` | Display name | Redirect URI | Scopes | `allowsAdminScopes` |
 | --- | --- | --- | --- | --- |
-| `claude-desktop` | Claude Desktop | `http://127.0.0.1:0/callback` (any port) | `civiti.read`, `civiti.write`, `civiti.admin.read`, `civiti.admin.write` | Yes |
-| `claude-code` | Claude Code | `http://127.0.0.1:0/callback` (any port) | `civiti.read`, `civiti.write`, `civiti.admin.read`, `civiti.admin.write` | Yes |
+| `claude-desktop` | Claude Desktop | `http://127.0.0.1:0/callback` (any port) | `civiti.read`, `civiti.write` | No |
+| `claude-code` | Claude Code | `http://127.0.0.1:0/callback` (any port, and `localhost` or `::1` too) | `civiti.read`, `civiti.write`, `civiti.admin.read`, `civiti.admin.write` | Yes |
 | `claude-ai` | Claude (claude.ai) | `https://claude.ai/api/mcp/auth_callback` | `civiti.read`, `civiti.write` | No |
+| `claude-ai-admin` | Claude (Civiti admin connector) | `https://claude.ai/api/mcp/auth_callback` | `civiti.read`, `civiti.write`, `civiti.admin.read`, `civiti.admin.write` | Yes |
 | `cursor` | Cursor | `cursor://anysphere.cursor-retrieval/callback` | `civiti.read`, `civiti.write` | No |
 | `chatgpt-connector` | ChatGPT | `https://chatgpt.com/connector_platform_oauth_redirect` | `civiti.read` | No |
 
-A client only reaches one of these entries if it is configured with that exact `client_id`. Connector flows register through DCR instead and get a generated `client_id`, as claude.ai does in production. The `cursor` and `chatgpt-connector` redirect URIs have not been confirmed against those vendors, and neither URI is accepted by DCR. See [Supported clients](../README.md#supported-clients).
+A client only reaches one of these entries if it is configured with that exact `client_id`. Connector flows register through DCR instead and get a generated `client_id`, as claude.ai does in production, unless the user picks "Your own OAuth client" and enters an id, which is how admins use `claude-ai-admin` (§9). `claude-desktop` is effectively unused: Claude Desktop's remote connectors are claude.ai connectors and call back on the claude.ai URL, so its admin flag was removed in 2026-12 rather than left for any local app presenting that id. The `cursor` and `chatgpt-connector` redirect URIs have not been confirmed against those vendors, and neither URI is accepted by DCR. See [Supported clients](../README.md#supported-clients).
 
 ### Admin-scope gating
 
-Each allow-list entry carries a `civiti.allows_admin_scopes` property. **Only `claude-desktop` and `claude-code` have it set.** `AdminScopeFilter` strips `civiti.admin.*` unless the client has that property **and** the user's Supabase role is `admin`. It runs at `/authorize`, on the consent page (render and POST) and on every refresh.
+Each allow-list entry carries a `civiti.allows_admin_scopes` property. **Only `claude-ai-admin` and `claude-code` have it set.** `AdminScopeFilter` strips `civiti.admin.*` unless the client has that property **and** the user's Supabase role is `admin`. It also drops every scope name outside a known set (`civiti.read`, `civiti.write`, the two admin scopes, `offline_access`, `openid`), matched exactly. It runs at `/authorize`, on the consent page (render and POST) and on every refresh.
+
+**Scope names are exact on both sides.** OpenIddict splits `scope` on spaces only, so `"\tciviti.admin.read"` is one opaque name to Civiti.Auth. Until 2026-12 such a name passed every gate here as an unknown scope, while `Civiti.Mcp` trimmed whitespace when reading the token and took it for `civiti.admin.read`. Any client could thereby obtain an admin-equivalent token for an admin who approved the request; the MCP admin opt-in still refused every admin tool call. Now `AdminScopeFilter` drops unknown names (also on refresh, which cleans existing tokens), and `Civiti.Mcp` compares names exactly without trimming.
 
 `Program.cs` calls `IgnoreScopePermissions()`, because real clients request scopes they weren't registered for and OpenIddict would otherwise reject them. That makes `AdminScopeFilter` the only per-client scope gate. Any change to it, its call sites or that option has to be reviewed together, and a new privileged scope must be added to `AdminScopeFilter.AdminScopes`.
 
-The admin tools ([`tool-inventory.md` §3](tool-inventory.md#3-admin-tools)) consume these scopes through the `IMcpAdminContext` gate, but no client can obtain them today (§9).
+The admin tools ([`tool-inventory.md` §3](tool-inventory.md#3-admin-tools)) consume these scopes through the `IMcpAdminContext` gate. §9 describes how an admin's client obtains them.
 
 ### Dynamic Client Registration (RFC 7591)
 
 **DCR is ON.** `RegisterEndpoint.cs` is anonymous and bounded by these guardrails:
 
-- **Redirect URIs.** Each must be a loopback URI, on `127.0.0.1` or `::1` with any port and path ([RFC 8252](https://datatracker.ietf.org/doc/html/rfc8252) native-app pattern), or an exact match in `LoopbackRedirectUriMatcher.AllowlistedDcrRedirectUris`. That list holds one entry, `https://claude.ai/api/mcp/auth_callback`, because claude.ai relays the code through its own servers. Anything else, including `localhost`, is rejected with `invalid_redirect_uri`. Every entry on that list must be a host the vendor controls: a host an attacker controls could complete the code flow and take the tokens.
+- **Redirect URIs.** Each must be a loopback URI, on `127.0.0.1`, `::1` or `localhost` with any port and path ([RFC 8252](https://datatracker.ietf.org/doc/html/rfc8252) native-app pattern), or an exact match in `LoopbackRedirectUriMatcher.AllowlistedDcrRedirectUris`. That list holds one entry, `https://claude.ai/api/mcp/auth_callback`, because claude.ai relays the code through its own servers. Anything else is rejected with `invalid_redirect_uri`. Every entry on that list must be a host the vendor controls: a host an attacker controls could complete the code flow and take the tokens.
+  - **`localhost`** was rejected until 2026-12. RFC 8252 §8.3 calls it NOT RECOMMENDED for clients, because it depends on name resolution, but Claude Code calls back on `http://localhost:PORT/callback`, its published client metadata lists both `localhost` and `127.0.0.1`, and Anthropic's connector docs ask servers to match both with the port ignored. Only the exact name is loopback: `localhost.`, `*.localhost` and `localhost.example.com` are not. Any loopback host matches any other, so a client registered on `127.0.0.1` may come back on `localhost`, but `/token` still requires the exact `redirect_uri` the code was issued for.
 - **Loopback port wildcard.** OpenIddict matches `redirect_uri` exactly, but native apps bind ephemeral ports. `LoopbackAwareAuthorizationRedirectUriValidator` and `LoopbackAwareTokenRedirectUriValidator` replace the built-in validators and relax the port only; scheme, path, query and fragment must still match.
 - **Size limits.** At most 10 redirect URIs, and a `client_name` of at most 200 characters.
 - **Per-IP rate limit.** 20 requests per source IP per 24 hours, in a fixed window. Rejected registrations count too.
@@ -225,7 +230,7 @@ Razor Page inside `Civiti.Auth`, reached from `/authorize` when no stored consen
 - The privacy notice.
 - Approve and Deny buttons.
 
-**Consent is all-or-nothing.** There are no per-scope toggles and no remember checkbox. Approve always stores a `McpUserClientPreferences` row for that user and client, unioned with any earlier grant, so a later `/authorize` for the same scopes skips this page. Deny signs the user out of the Civiti.Auth session and returns `access_denied` to the client. DCR issues a new `client_id` on each registration, so re-adding a connector asks for consent again.
+**Consent is all-or-nothing.** There are no per-scope toggles and no remember checkbox. Approve always stores a `McpUserClientPreferences` row for that user and client, unioned with any earlier grant, so a later `/authorize` for the same scopes skips this page. **The exception: a remembered row never covers a grant that includes an admin scope, or any grant to a shared-relay client** (`claude-ai`, `claude-ai-admin`, `chatgpt-connector`: allow-listed ids on a vendor's web callback, which anyone can use). For those, Approve sets a one-time `FreshApproval` cookie (encrypted, `Path=/authorize`, two minutes) bound to the user, client, `redirect_uri`, `state`, PKCE challenge and scopes of that request, and `/authorize` issues the code only against it, consuming it on every read. So every such code follows this page and its warning (§9). DCR clients keep remembered consent: each registration has its own id, so a link someone else started shows this page the first time anyway. `/authorize` sends the user back on the lowercase `/authorize` path whatever casing the request used, because browsers match the cookie's path case-sensitively. Deny signs the user out of the Civiti.Auth session and returns `access_denied` to the client. DCR issues a new `client_id` on each registration, so re-adding a connector asks for consent again.
 
 The page is in English only.
 
@@ -246,10 +251,10 @@ Engineering owns the scaffold, the string keys, and the layout. **Final copy, in
 | `civiti.read` | Read-only citizen tools. |
 | `civiti.write` | Citizen write tools. |
 | `offline_access` | Issue a refresh token. |
-| `civiti.admin.read` | The admin read tools. Issuable to allow-listed clients for Supabase `admin` users; using it also needs MCP admin access switched on (§9). |
+| `civiti.admin.read` | The admin read tools. Issuable to the allow-listed `claude-ai-admin` and `claude-code` clients for Supabase `admin` users; using it also needs MCP admin access switched on (§9). |
 | `civiti.admin.write` | The admin propose/confirm tools, on the same terms as `civiti.admin.read`. The two are independent. |
 
-`civiti.read`, `civiti.write` and `offline_access` are advertised in discovery. The admin scopes are deliberately not, because some clients would then request them and have them stripped.
+Civiti.Auth's metadata and `/mcp`'s protected resource metadata advertise `civiti.read`, `civiti.write` and `offline_access` (the AS) or the first two (`/mcp`). The admin scopes are deliberately not there, because every citizen connector would then request them and have them stripped. They are advertised only by the admin connector, `/mcp/admin` (§9).
 
 `Civiti.Mcp` enforces scopes in the tool handlers, not in endpoint policies. `/mcp` only requires an authenticated principal; each tool then calls `IMcpCitizenContext`, which reads the validated token's scope claims with no additional lookups and returns a structured error if the scope is missing.
 
@@ -257,14 +262,15 @@ Engineering owns the scaffold, the string keys, and the layout. **Final copy, in
 
 ## 9. Admin-specific hardening
 
-The admin tools are built (see [`tool-inventory.md` §3](tool-inventory.md#3-admin-tools)), but **no client can reach them today**:
+The admin tools are built (see [`tool-inventory.md` §3](tool-inventory.md#3-admin-tools)). A token carries an admin scope only when all of these hold:
 
-- `AdminScopeFilter` grants admin scopes only to the allow-listed `claude-desktop` and `claude-code` clients, whose registered callback is `http://127.0.0.1:0/callback`.
-- Claude Desktop and claude.ai register through DCR, which is capped at `civiti.read` and `civiti.write`.
-- Claude Code can present `claude-code` as a fixed client id, but it calls back on `localhost`, which the loopback matcher rejects on purpose.
-- `scopes_supported` omits the admin scopes, so a client that requests what discovery advertises never asks for them.
+1. **The client is an allow-listed entry flagged for admin access**, `claude-ai-admin` or `claude-code`. DCR clients never are, and `AdminScopeFilter` strips the scopes from anything else. It also requires the `admin` role, at `/authorize`, on the consent page and on every refresh.
+2. **Its callback passes `/authorize` and `/token`.** `claude-ai-admin` is registered on exactly `https://claude.ai/api/mcp/auth_callback`; `claude-code` on any loopback host and port.
+3. **The client asks for the admin scopes.** Claude requests the `scope` named in a `401` challenge, otherwise the protected resource metadata's `scopes_supported`. `/mcp` names neither, so citizen connectors are unchanged. `/mcp/admin` is the same MCP server with its own metadata (`/.well-known/oauth-protected-resource/mcp/admin`, `resource` = the `/mcp/admin` URL), and its `401` names the four Civiti scopes plus `offline_access`, so a client that requests exactly that list still gets a refresh token.
 
-Opening a route means changing at least one of these: the allow-list's callbacks, the loopback matcher, or what discovery advertises. That is tracked in #169 and needs its own review.
+So an admin adds a second connector at `/mcp/admin` with `claude-ai-admin` as its client id (claude.ai's "Your own OAuth client"), or `claude mcp add --client-id claude-code` in Claude Code. The README's [Connecting as an admin](../README.md#connecting-as-an-admin) has the steps. A claude.ai connector also reaches Claude Desktop, mobile and Claude Code signed in with a claude.ai account, because claude.ai holds its tokens. Tokens keep the fixed `civiti-mcp` audience whichever `resource` the client sent, so they work on both endpoints, and a token without an admin scope simply sees no admin tools on `/mcp/admin`.
+
+**What the client id does and doesn't protect.** `claude-ai-admin` is public, like every client id. The code can only be delivered to claude.ai, which pairs it with the PKCE verifier of the flow it started, so the tokens land in the Claude account that started the flow. The remaining risk is a forwarded link: someone starts the flow in their own Claude account and gets an admin to sign in and approve it. So no code for an admin scope, and no code at all for `claude-ai-admin`, is issued on remembered consent: every one needs the user to approve that exact request on the consent page (§7), which warns to approve only a connection they started themselves. Without this, an admin who had approved the admin connector once would have no page to see, and a forwarded link would be approved silently, with or without the admin scopes in it. The opt-in below, the two-step confirm, the audit trail and the kill-switch bound what such a token could do.
 
 What a call has to pass is unchanged from the design, item by item:
 
@@ -309,12 +315,21 @@ What a call has to pass is unchanged from the design, item by item:
 
 ## 12. Resolved decisions (log)
 
+- **2026-12-14** — **A route to the admin scopes: the admin connector.**
+  - **Discovery.** `/mcp/admin` serves the same MCP server with its own protected resource metadata, and its `401` names the four Civiti scopes plus `offline_access`, so Claude requests them and still gets a refresh token. `/mcp` and the AS metadata are unchanged, so citizen connectors never ask for admin scopes.
+  - **Client.** A new allow-list entry, `claude-ai-admin`, on the claude.ai callback and flagged for admin access, entered in claude.ai's "Your own OAuth client". claude.ai connectors also reach Desktop, mobile and Claude Code with a claude.ai login.
+  - **`localhost`.** The loopback matcher accepts `localhost` as well as `127.0.0.1` and `::1`, for DCR and allow-listed clients alike. That lets Claude Code sign in, to `/mcp` with DCR and to `/mcp/admin` with `--client-id claude-code`, and closes the Claude Code item of #169.
+  - **Removed:** the admin flag on `claude-desktop`, whose loopback entry no real Desktop flow uses.
+  - **Consent page:** remembered consent no longer covers admin scopes or the shared-relay clients; Approve sets a one-time `FreshApproval` bound to that request, and the page warns about forwarded links whenever that applies (§7).
+  - **Scope names:** `AdminScopeFilter` now drops every scope name outside its known set, and `Civiti.Mcp` no longer trims scope names. This closed a pre-existing hole: a whitespace-prefixed admin scope passed the filter as an unknown name and was read as admin by `Civiti.Mcp` (§6).
+  - **Unchanged:** the admin rule in `AdminScopeFilter`, its call sites, `IgnoreScopePermissions()` and the DCR scope ceiling.
+
 - **2026-12-14** — **Admin tools built, behind a gate no client can reach yet.**
   - **The gate.** `IMcpAdminContext` requires the admin scope, the `admin` role claim and MCP admin access switched on, read from the database on every call.
   - **The opt-in.** It lives in a new `McpAdminAccess` table instead of a `UserProfiles` column, and the audit origin in `AdminActionOrigins` instead of `AdminActions` columns. The reason is that Railway deploys Civiti.Mcp and Civiti.Auth alongside, and sometimes before, the migrating Civiti.Api.
   - **The kill-switch.** It is Civiti.Api's `PUT /api/admin/users/{supabaseUserId}/mcp-admin-access`, sharing `McpAdminSessionRevoker` with the sweep.
   - **Confirm safety.** `AdminService`'s approve, reject and request-changes gained an optional `ExpectedUpdatedAt`, checked inside their conditional claim, and reject gained a claim it never had. Without them a confirm could land on an owner edit made after the proposal.
-  - **Not changed:** the allow-list, `AdminScopeFilter` and discovery, as decided. So no client can obtain the admin scopes yet (§9, #169).
+  - **Not changed:** the allow-list, `AdminScopeFilter` and discovery, as decided. So no client could obtain the admin scopes yet; the admin connector entry above opened the route.
 
 - **2026-04-21** — Split `Civiti.Auth` from `Civiti.Mcp` (AS vs RS per RFC 9728).
 - **2026-04-21** — Do not persist Supabase refresh tokens. `Civiti.Auth` is the identity edge; we re-validate the Supabase user on Civiti-side refresh via the Admin API and forget.
