@@ -51,7 +51,7 @@ flowchart LR
 | `/.well-known/oauth-protected-resource` | Anonymous | RFC 9728 discovery document pointing at `Civiti.Auth`. |
 | `/api/health` | Anonymous | Database health check, used by Railway. |
 
-Both MCP endpoints list all 23 tools. On `/mcp/public`, the 7 public tools work and the other 16 return `{ok: false, reason: "unauthenticated"}`. It is read-only apart from `mark_email_sent`, which bumps a public counter.
+Both MCP endpoints list the 23 public and citizen tools; a token with an admin scope also sees the 9 admin tools. On `/mcp/public`, the 7 public tools work and the other 16 return `{ok: false, reason: "unauthenticated"}`. It is read-only apart from `mark_email_sent`, which bumps a public counter.
 
 On `/mcp`, a request without a token gets `401` with a `WWW-Authenticate` header pointing at the discovery document, and that is how clients find `Civiti.Auth`.
 
@@ -66,6 +66,7 @@ Browser-based clients are limited by CORS to `https://claude.ai` and `https://cl
 | 1 call per hour, per IP, per issue | `mark_email_sent` | `IssueService` |
 | 10 fresh compositions per minute, per user | `generate_petition_body` | `ClaudeEnhancementService` |
 | 1 comment per 10 seconds, per user, per issue | `add_comment` | `CommentService` |
+| 10 per minute and 60 per hour, per admin, for each of propose and confirm | `propose_*`, `confirm_admin_action` | `AdminWriteRateLimits`, in process |
 
 - **The 30-per-minute limit is a single shared budget.** All four routes draw on the same counter, so `401` responses and discovery requests use it up too. CORS preflights don't count. It is a fixed window, not a sliding one.
 - **It is per IP, not per user.** Everyone behind one IP shares the budget. Per-user limits are tracked in #118.
@@ -99,7 +100,11 @@ No other `Civiti.Auth` endpoint is rate-limited. The client IP comes from `X-For
 - At most 10 redirect URIs, and a client name of at most 200 characters.
 - Clients are public, so PKCE is required. They show as "Unverified" on the consent screen.
 
-**Admin scopes.** `AdminScopeFilter` strips `civiti.admin.*` unless the client is allow-listed with admin access (`claude-desktop` or `claude-code`) and the user's Supabase role is `admin`. Registered clients never qualify. No tool uses these scopes yet.
+**Admin scopes.** `AdminScopeFilter` strips `civiti.admin.*` unless the client is allow-listed with admin access (`claude-desktop` or `claude-code`) and the user's Supabase role is `admin`. Registered clients never qualify.
+
+The admin tools also need the admin role claim and the admin's own MCP admin access switched on, which is read on every call. An admin switches theirs on with `PUT /api/admin/users/{their Supabase id}/mcp-admin-access` and `{"enabled": true}` on Civiti.Api. Any admin can switch anyone's off, which also revokes that user's admin-scoped sessions.
+
+**No client can obtain the admin scopes yet.** Claude Desktop and claude.ai register through DCR, Claude Code calls back on `localhost`, and discovery doesn't advertise the scopes. See [`docs/auth-design.md` §9](docs/auth-design.md#9-admin-specific-hardening).
 
 **Revocation.** Clients can call `POST /revoke`, which stops further refreshes. An access token that was already issued keeps working for up to 15 minutes, because `Civiti.Mcp` doesn't ask `Civiti.Auth` about each call. A background job also revokes sessions with admin scopes when the user stops being an admin. Users have no page to see or revoke connections yet.
 
@@ -117,7 +122,7 @@ Allow-listed entries come from `Civiti.Auth/Startup/ClientAllowListSeeder.cs`. A
 
 ## Tools
 
-There are 23 tools: 7 public and 16 that need a token. [`docs/tool-inventory.md`](docs/tool-inventory.md) lists each one with its endpoint, scope and purpose. CI fails if that table stops matching `Civiti.Mcp/Tools/`.
+There are 32 tools: 7 public, 16 for signed-in citizens and 9 for admins. [`docs/tool-inventory.md`](docs/tool-inventory.md) lists each one with its endpoint, scope and purpose. CI fails if that table stops matching `Civiti.Mcp/Tools/`.
 
 Petitions are not written by a tool. They are written by the `civiti-petitions` skill, using these tools for data.
 
@@ -211,7 +216,10 @@ What a client or user sees, and what it means:
 | `invalid_grant`, "Could not revalidate the upstream user." | Supabase was unreachable, and refresh fails closed | Sign in again once Supabase recovers. |
 | `invalid_grant` with `ID2004` right after a deploy | An `OIDC_*` key changed | Everyone signs in once. If it wasn't deliberate, restore the old key. |
 | Tool returns `reason: "unauthenticated"` | The client is on `/mcp/public` | Use `/mcp` and sign in. |
-| Tool returns `reason: "missing_scope"` | The token lacks `civiti.read` or `civiti.write` | Reconnect and approve the scope. |
+| Tool returns `reason: "missing_scope"` | The token lacks `civiti.read` or `civiti.write`, or an admin scope for an admin tool | Reconnect and approve the scope. |
+| Admin tool returns `reason: "not_admin"` | The token's role claim isn't `admin` | Only Supabase admins can use admin tools. |
+| Admin tool returns `reason: "mcp_admin_disabled"` | The admin's MCP admin access is off | Switch it on through Civiti.Api (see Authentication). |
+| `confirm_admin_action` returns `reason: "issue_changed"` | The issue was edited, or decided by another admin, after the proposal | Read it again with `get_pending_issue` and propose again. |
 | Tool returns `reason: "user_profile_missing"` | The account hasn't finished signup | Finish signup in the app. |
 | Tool returns a generic error | The service refused the call, for example a comment rate limit | Check the `Civiti-MCP` logs. |
 

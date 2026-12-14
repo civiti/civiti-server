@@ -180,6 +180,28 @@ namespace Civiti.Infrastructure.Migrations
                     b.ToTable("AdminActions");
                 });
 
+            modelBuilder.Entity("Civiti.Domain.Entities.AdminActionOrigin", b =>
+                {
+                    b.Property<Guid>("AdminActionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ClientId")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<Guid?>("PendingActionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.HasKey("AdminActionId");
+
+                    b.ToTable("AdminActionOrigins");
+                });
+
             modelBuilder.Entity("Civiti.Domain.Entities.AdminIssueNotification", b =>
                 {
                     b.Property<Guid>("IssueId")
@@ -758,6 +780,73 @@ namespace Civiti.Infrastructure.Migrations
                     b.HasKey("UserProfileId");
 
                     b.ToTable("McpAdminAccess", (string)null);
+                });
+
+            modelBuilder.Entity("Civiti.Domain.Entities.McpPendingAdminAction", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("ActionType")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("AdminSupabaseUserId")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)");
+
+                    b.Property<Guid>("AdminUserProfileId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("CanceledAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("ClientId")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<DateTime?>("ConfirmedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("ExpectedStatus")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("ExpectedUpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("IssueId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<string>("Outcome")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("OutcomeMessage")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("IssueId");
+
+                    b.HasIndex("AdminUserProfileId", "CreatedAt");
+
+                    b.ToTable("McpPendingAdminActions");
                 });
 
             modelBuilder.Entity("Civiti.Domain.Entities.McpSession", b =>
@@ -1475,6 +1564,15 @@ namespace Civiti.Infrastructure.Migrations
                     b.Navigation("Issue");
                 });
 
+            modelBuilder.Entity("Civiti.Domain.Entities.AdminActionOrigin", b =>
+                {
+                    b.HasOne("Civiti.Domain.Entities.AdminAction", null)
+                        .WithOne()
+                        .HasForeignKey("Civiti.Domain.Entities.AdminActionOrigin", "AdminActionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Civiti.Domain.Entities.AdminIssueNotification", b =>
                 {
                     b.HasOne("Civiti.Domain.Entities.Issue", null)
@@ -1641,6 +1739,21 @@ namespace Civiti.Infrastructure.Migrations
                     b.HasOne("Civiti.Domain.Entities.UserProfile", null)
                         .WithMany()
                         .HasForeignKey("UserProfileId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Civiti.Domain.Entities.McpPendingAdminAction", b =>
+                {
+                    b.HasOne("Civiti.Domain.Entities.UserProfile", null)
+                        .WithMany()
+                        .HasForeignKey("AdminUserProfileId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Civiti.Domain.Entities.Issue", null)
+                        .WithMany()
+                        .HasForeignKey("IssueId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

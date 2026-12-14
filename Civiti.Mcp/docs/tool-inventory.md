@@ -6,7 +6,7 @@
 > their error reasons (§2.3). Earlier: 2026-11-06 rebuilt §1 and §2 from
 > `Civiti.Mcp/Tools/*.cs` and marked §3–§6 as designed but not built.
 
-**23 tools are live**, all listed in §1 and §2. Nothing else here is running: there are no admin tools, MCP resources or MCP prompts. §3–§6 keep that design for later phases.
+**32 tools are live**: 23 public and citizen tools in §1 and §2, and 9 admin tools in §3. There are no MCP resources or MCP prompts; §4–§6 keep that design for later phases.
 
 `scripts/check-mcp-tool-inventory.py` runs in CI and fails when the §1 and §2 tables stop matching the code. For URLs, auth and rate limits, see the [technical reference](../README.md).
 
@@ -26,7 +26,7 @@
 
 ## Endpoints
 
-Both mounts serve the same MCP server, so `tools/list` returns all 23 tools on each. What differs is what a call can do:
+Both mounts serve the same MCP server. `tools/list` returns the 23 public and citizen tools on each, plus the 9 admin tools when the token carries an admin scope (§3). What differs is what a call can do:
 
 - **`/mcp/public`** needs no token. Public tools work. Authenticated tools are listed, but calling one returns `{ok: false, reason: "unauthenticated"}`.
 - **`/mcp`** needs a bearer token on every request, including `tools/list`. Without one it returns `401`. See [`auth-design.md`](auth-design.md).
@@ -41,7 +41,7 @@ The table columns in §1 and §2 mean:
 
 ## Rate-limit classes
 
-**None of these classes are built.** Every call counts against one shared limit per source IP; see [Rate limits](../README.md#rate-limits) for what runs today. Per-user limits are tracked in #118. The table below is the design.
+**Only `write.admin` is built**, in process and per admin (§3.2). Every other call counts against one shared limit per source IP; see [Rate limits](../README.md#rate-limits) for what runs today. Per-user limits are tracked in #118. The rest of the table is the design.
 
 | Class | Per-session | Per-user (global) | Notes |
 | --- | --- | --- | --- |
@@ -190,41 +190,69 @@ They wrap `IAdminService.GetPendingIssuesAsync`, `GetIssueDetailsForAdminAsync`,
 
 ### 3.2 Write (two-step confirmation)
 
-These tools return a pending-action id rather than mutating immediately. A second call to `confirm_admin_action` within 5 minutes is required to commit. See [`auth-design.md#9`](auth-design.md#9-admin-specific-hardening).
+No admin tool changes an issue in one call. A `propose_*` tool records what would happen and returns it; `confirm_admin_action` carries it out. Text in an issue under review can steer an agent into proposing, but the change needs a second call that the admin asks for after reading the proposal. The confirm tool's description tells the agent to call it only after the user explicitly says yes in a later message. **The server can't tell turns apart**, so that last part is guidance to the agent, not something enforced.
 
-| Tool | Scope | Backing service | Input summary | Rate class | Audit |
-| --- | --- | --- | --- | --- | --- |
-| `propose_approve_issue` | `civiti.admin.write` | → pending action | `issueId`, `notes?` | `write.admin` | — (prep only) |
-| `propose_reject_issue` | `civiti.admin.write` | → pending action | `issueId`, `reason`, `notes?` | `write.admin` | — |
-| `propose_request_changes` | `civiti.admin.write` | → pending action | `issueId`, `requestedChanges` | `write.admin` | — |
-| `propose_bulk_approve` | `civiti.admin.write` | → pending action | `issueIds: uuid[]` (max 20) | `write.admin` | — |
-| `confirm_admin_action` | `civiti.admin.write` | resolves pending action → `AdminService.*` | `pendingActionId` | `write.admin` | `AdminAction{Source=mcp, Tool=...}` |
-| `cancel_admin_action` | `civiti.admin.write` | drops pending action | `pendingActionId` | `write.admin` | — |
+| Tool | Endpoint | Scope | Access | Purpose |
+| --- | --- | --- | --- | --- |
+| `propose_approve_issue` | Authenticated | `civiti.admin.write` | Write | Propose publishing an issue that is waiting for review. Changes nothing yet. |
+| `propose_reject_issue` | Authenticated | `civiti.admin.write` | Write | Propose rejecting an issue that is waiting for review, with the reason sent to the author. Changes nothing yet. |
+| `propose_request_changes` | Authenticated | `civiti.admin.write` | Write | Propose asking the author for changes. Changes nothing yet. |
+| `confirm_admin_action` | Authenticated | `civiti.admin.write` | Write | Carry out a proposal. |
+| `cancel_admin_action` | Authenticated | `civiti.admin.write` | Write | Drop a proposal. |
+
+`bulk_approve` is not offered: one proposal per issue keeps every decision in front of a human.
+
+**Propose.** The tool validates its text against the same request DTOs as the REST decision endpoints, then stores a row in `McpPendingAdminActions` with the issue's status and `updatedAt` at that moment. It returns a `pendingActionId`, a summary and the next step. The summary's `whatHappens` sentence is written by the server from fixed text and never contains user content; the issue title, reason and notes are in their own untrusted fields. Approving or rejecting an issue that isn't waiting for review (`Submitted` or `UnderReview`) is refused at once with `issue_not_reviewable`. Requesting changes isn't limited that way, because the service allows it on a published issue too.
+
+**Confirm.** It re-runs the full admin gate, so switching access off between the two calls stops the change. Then:
+
+1. It claims the proposal with one conditional update: same admin, not yet confirmed or cancelled, not expired. Of any number of confirms racing on one proposal, exactly one succeeds. A proposal is used up by that claim even if the decision then fails, and the admin proposes again.
+2. It calls `IAdminService.ApproveIssueAsync`, `RejectIssueAsync` or `RequestChangesAsync`, passing the `updatedAt` recorded at propose time as `expectedUpdatedAt`. The service applies the decision only if the issue is still that exact version, inside the same conditional update that claims the issue. An owner edit keeps an issue in the queue and only moves `updatedAt`, so this is what stops a decision landing on content nobody read. Every status change moves `updatedAt` too.
+3. The decision is recorded through the normal audit path, an `AdminActions` row, plus an `AdminActionOrigins` row with source `mcp`, the OAuth client id when the token carries one, and the proposal's id.
+
+The author is notified as for a web decision, through the notification outbox (see the [technical reference](../README.md#operations)).
+
+**Rules and limits.**
+
+- Only the admin who proposed can confirm or cancel. Another admin gets `pending_action_not_found`, as for an id that doesn't exist.
+- Proposals expire after 5 minutes. A proposal that settled or expired more than 24 hours ago is deleted the next time the same admin proposes.
+- Propose and confirm are each limited to 10 a minute and 60 an hour per admin. The limit is kept in process, which is exact because Civiti-MCP runs one replica.
+
+| `reason` | Meaning |
+| --- | --- |
+| `issue_not_reviewable` | Propose: the issue isn't waiting for review. |
+| `pending_action_not_found` | No proposal with that id for this admin. |
+| `pending_action_expired` | More than 5 minutes passed. Propose again. |
+| `pending_action_already_resolved` | Already confirmed or cancelled. |
+| `issue_changed` | Confirm: the issue changed after the proposal, through an owner edit or another admin's decision. Nothing was done. Read it again and propose afresh. |
+| `rate_limited` | Over the per-admin limit. |
 
 ### Pending-action storage
 
-Pending actions must survive across requests — `propose_*` and `confirm_admin_action` may hit different pods in a multi-process Railway deployment — and must expire cleanly. They live in PostgreSQL, not in-memory:
+Proposals live in PostgreSQL, not in memory, so a proposal survives a restart or a deploy between the two calls.
 
 ```
 McpPendingAdminActions
 ────────────────────────────────────────────────────────────────
-Id             uuid          PK
-AdminUserId    uuid          FK → UserProfile (the admin who proposed)
-McpSessionId   uuid          FK → McpSessions (the session that proposed)
-ActionType     text          approve | reject | request_changes | bulk_approve
-Payload        jsonb         tool-specific input (issueId, reason, issueIds[], …)
-CreatedAt      timestamptz
-ExpiresAt      timestamptz   CreatedAt + 5 min
-ConfirmedAt    timestamptz   (nullable)
-CanceledAt     timestamptz   (nullable)
+Id                   uuid          PK
+AdminUserProfileId   uuid          FK → UserProfiles (the admin who proposed)
+AdminSupabaseUserId  text
+ClientId             text          (nullable) OAuth client of the proposal
+ActionType           int           1 approve | 2 reject | 3 request_changes
+IssueId              uuid          FK → Issues
+Reason               text          (nullable) rejection reason / requested changes
+Notes                text          (nullable) approval notes / internal notes
+ExpectedStatus       int           issue status at propose time
+ExpectedUpdatedAt    timestamptz   issue updatedAt at propose time
+CreatedAt            timestamptz
+ExpiresAt            timestamptz   CreatedAt + 5 min
+ConfirmedAt          timestamptz   (nullable) set by the one successful claim
+CanceledAt           timestamptz   (nullable)
+Outcome              text          (nullable) applied | issue_changed | failed
+OutcomeMessage       text          (nullable)
 ```
 
-Rules:
-
-- `confirm_admin_action(id)` must be invoked by the **same admin user** that created the pending action (`AdminUserId` match). Session match is not required — an admin who proposed from one Claude client and confirms from another is legitimate.
-- Expired or already-resolved rows return a structured error (`{ok: false, reason: "pending_action_expired"}` / `"pending_action_already_resolved"`) so the agent can explain the state.
-- A lightweight janitor job (part of the MCP-session revalidation sweep described in [`auth-design.md` §4](auth-design.md#4-trust-boundary-civitiauth-is-the-identity-edge)) deletes rows where `ExpiresAt < now() - 24h` for housekeeping.
-- **Not stored in-memory.** In-process storage would lose proposals on pod restart, break horizontal scale-out (confirm lands on a different pod than propose), and quietly drop actions during Railway deploys.
+There is no `McpSessionId` column, unlike the original design. A stateless JWT doesn't name its session, and the design never required a session match.
 
 ## 4. AI-assisted tools
 
@@ -279,7 +307,7 @@ Prompts are low priority — iterate on them once we see how users actually inte
 1. **v0 (public smoke test):** `/mcp/public` endpoint with §1 tools. No OAuth, no session. **Shipped.**
 2. **v1 (authenticated read):** `/mcp` endpoint with §2.1 citizen read tools and the OAuth flow against Civiti.Auth. **Shipped.**
 3. **v2 (citizen write):** §2.2 citizen write tools. **Shipped**, without `draft_issue_description` or the §5 resources.
-4. **v3 (admin preview, gated):** §3 admin tools with the two-step confirm flow. Not started.
+4. **v3 (admin preview, gated):** §3 admin tools with the two-step confirm flow. **Built**, but no client can obtain the admin scopes yet (§3, #169).
 5. **v4:** Prompts (§6), broader client onboarding beyond the initial allow-list. Not started.
 
 ## 8. Open questions
@@ -298,5 +326,10 @@ Prompts are low priority — iterate on them once we see how users actually inte
   - `list_authorities` → `IAuthorityService.GetActiveAuthoritiesAsync(city?, district?, search?)` (the earlier `ListForLocationAsync(city, district?)` reference was aspirational; the real method is a superset and we now pass `search: null` from the MCP handler).
   - `get_leaderboard` → `IGamificationService.GetLeaderboardAsync(period, category, limit)`. The earlier `(scope, city?, take)` signature imagined a city dimension that neither the service nor the REST endpoint exposes. City-scoped leaderboards deferred to §8 open question #4; if needed, ship on REST first.
   - `get_categories` → `CategoryLocalization.GetAll()` (static helper in `Civiti.Application.Localization`). No `IStaticDataService` exists; the data is already in a static class. If a second static-data tool lands later, wrap in a service at that point.
+- **2026-12-14** — **Admin tools.** The §3 design is built, with these changes:
+  - `list_reports` is left out, because nothing lists reports; `bulk_approve` is left out on purpose.
+  - The proposal table has no `McpSessionId`, because a stateless JWT names no session.
+  - The opt-in and the audit origin are new tables rather than new columns, for the deploy-order reason in [`auth-design.md` §9](auth-design.md#9-admin-specific-hardening).
+  - The confirm's "issue unchanged" check is enforced by `AdminService` through a new optional `ExpectedUpdatedAt`.
 - **2026-12-14** — **Owner edit tools.** `update_issue` and `update_issue_status` added under `civiti.write`. `update_issue` takes a partial set of fields and merges them onto the stored issue, because the service and REST endpoint replace the whole body and an agent that omitted a field would otherwise blank it. `create_issue` and `update_issue` now validate their input against the request DTOs' own limits, which only Civiti.Api's `AddValidation()` had been checking. Notifications raised by tool calls now reach Civiti.Api through a database outbox; before, they were dropped.
 - **2026-11-06** — **Inventory rebuilt from `Civiti.Mcp/Tools/*.cs`, and a CI check added.** Earlier revisions described plans as if they were live. Corrections: every tool is listed on both mounts, and the 14 authenticated ones fail closed on `/mcp/public`; `mark_email_sent` does the same thing on both mounts, so the "enriched when authenticated" variant was never built; `search_issues` sorts by `emails`, not `popularity`; `get_leaderboard` also takes `year`, and its categories are `points`, `issues`, `resolved` and `votes`; the per-class rate limits and the `Source = "mcp"` audit stamp don't exist. The admin, AI, resource and prompt designs stay in §3–§6, marked as not built.
