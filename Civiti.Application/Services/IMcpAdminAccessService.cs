@@ -8,6 +8,13 @@ public interface IMcpAdminAccessReader
 {
     /// <summary>True only when an enabled row exists for this profile.</summary>
     Task<bool> IsEnabledAsync(Guid userProfileId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// True only when a live, non-deleted profile with this Supabase id has access switched on.
+    /// This is the same test the five-minute sweep uses to decide whom to revoke, so Civiti.Auth's
+    /// consent page and <c>/authorize</c> can never let through a grant the sweep would revoke.
+    /// </summary>
+    Task<bool> IsEnabledForSupabaseUserAsync(string supabaseUserId, CancellationToken cancellationToken = default);
 }
 
 /// <summary>
@@ -24,7 +31,9 @@ public interface IMcpAdminAccessService
     /// An admin may switch access on only for themselves, so nobody is opted in to agent-driven
     /// moderation by someone else. Any admin may switch anyone's access off: that is the
     /// kill-switch for a compromised or departing colleague. Switching off revokes every active
-    /// admin-scoped MCP session the target holds, in the same call.
+    /// admin-scoped MCP session the target holds, in the same call. Switching on from off does
+    /// the same, before access is stored as on, so no admin grant approved while access was off
+    /// survives it.
     /// </summary>
     Task<McpAdminAccessChange> SetAsync(
         string actorSupabaseUserId,
@@ -45,6 +54,6 @@ public enum McpAdminAccessChangeOutcome
 
 /// <param name="Outcome">Whether the change was made.</param>
 /// <param name="Enabled">The stored value after the call (on failure, the value it still has).</param>
-/// <param name="RevokedSessions">Admin-scoped MCP session rows marked revoked by switching access off.</param>
+/// <param name="RevokedSessions">Admin-scoped MCP session rows marked revoked by the change (switching off, or switching on from off).</param>
 /// <param name="RevokedAuthorizations">Admin-scoped OAuth authorizations revoked, each with all its tokens.</param>
 public sealed record McpAdminAccessChange(McpAdminAccessChangeOutcome Outcome, bool Enabled, int RevokedSessions, int RevokedAuthorizations = 0);

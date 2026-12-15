@@ -15,61 +15,91 @@
         <span class="badge badge-unverified">Unverified</span>
     }
 </h2>
-<p>This application is asking to access your Civiti account.</p>
 
-<form method="post">
-    @* OAuth context (clientId, scopes, redirect_uri, state, original /authorize URL) is read
-       server-side from the Data-Protection-encrypted civiti_auth_consent_ctx cookie set by
-       /authorize, not from form fields the user can edit. The hidden Nonce below is the only
-       payload beyond the antiforgery token: it ties THIS form to the cookie that rendered it,
-       so a concurrent /authorize in another tab overwriting the cookie causes this submit to
-       fail with 400 instead of silently committing consent for the other tab's client. *@
-    <input type="hidden" asp-for="Nonce" />
-
-    <h3 style="margin-top:1.25rem;font-size:0.95rem;">It will be able to:</h3>
-    <ul class="scope-list">
-        @foreach (var scope in Model.Scopes)
-        {
-            <li>
-                <span class="scope-bullet" aria-hidden="true">•</span>
-                <span>
-                    <span class="scope-name">@scope.DisplayName</span>
-                    <span class="scope-desc">@scope.Description</span>
-                </span>
-            </li>
-        }
-    </ul>
-
-    @if (Model.RequiresFreshApproval)
-    {
-        <p class="error" role="alert">
-            @if (Model.GrantsAdminScopes)
-            {
-                <strong>This grants admin moderation access to your Civiti account.</strong>
-            }
-            Approve only if you started this connection yourself, just now, from your own
-            Claude account. If someone sent you this link, choose Deny.
-        </p>
-    }
-
-    @if (Model.StrippedScopes.Count > 0)
-    {
-        <p class="error" role="status">
-            The following scopes were requested but cannot be granted:
-            <strong>@string.Join(", ", Model.StrippedScopes)</strong>
-            (they need a Civiti admin account and a client approved for admin access).
-        </p>
-    }
-
-    <p class="gdpr-notice">
-        <strong>Privacy notice (placeholder — pending product/legal review):</strong>
-        Data returned by Civiti tools flows to your AI assistant's provider (Anthropic, OpenAI, …) according to their terms.
-        Civiti does not control how that provider stores, processes, or shares the data after it leaves us.
-        Approving here grants the listed permissions until you revoke them in your Civiti account settings.
+@if (Model.AdminAccessBlocked)
+{
+    @* Final for this request: no scope list, no Approve and no link. The one button runs Deny,
+       so the client gets the usual access_denied. Reloading or approving this request stays
+       blocked even after access is switched on; the admin starts again from their own Claude
+       (auth-design.md §7). *@
+    <h3 style="margin-top:1.25rem;font-size:0.95rem;">Civiti admin access is switched off</h3>
+    <p>
+        This connection asks for Civiti admin permissions, but MCP admin access is switched off
+        for your account, so it can't be approved.
+    </p>
+    <p>
+        If you started this connection yourself: switch MCP admin access on in the Civiti admin
+        panel (civiti.ro → Admin → Asistent AI), then connect again from your own Claude.
+    </p>
+    <p class="error" role="alert">
+        If someone else sent you this link, close this page and don't switch access on for it.
     </p>
 
-    <div class="actions">
-        <button type="submit" asp-page-handler="Deny" class="btn-secondary">Deny</button>
-        <button type="submit">Approve</button>
-    </div>
-</form>
+    <form method="post">
+        <input type="hidden" asp-for="Nonce" />
+        <div class="actions">
+            <button type="submit" asp-page-handler="Deny">Return to Claude</button>
+        </div>
+    </form>
+}
+else
+{
+    <p>This application is asking to access your Civiti account.</p>
+
+    <form method="post">
+        @* OAuth context (clientId, scopes, redirect_uri, state, original /authorize URL) is read
+           server-side from the Data-Protection-encrypted civiti_auth_consent_ctx cookie set by
+           /authorize, not from form fields the user can edit. The hidden Nonce below is the only
+           payload beyond the antiforgery token: it ties THIS form to the cookie that rendered it,
+           so a concurrent /authorize in another tab overwriting the cookie causes this submit to
+           fail with 400 instead of silently committing consent for the other tab's client. *@
+        <input type="hidden" asp-for="Nonce" />
+
+        <h3 style="margin-top:1.25rem;font-size:0.95rem;">It will be able to:</h3>
+        <ul class="scope-list">
+            @foreach (var scope in Model.Scopes)
+            {
+                <li>
+                    <span class="scope-bullet" aria-hidden="true">•</span>
+                    <span>
+                        <span class="scope-name">@scope.DisplayName</span>
+                        <span class="scope-desc">@scope.Description</span>
+                    </span>
+                </li>
+            }
+        </ul>
+
+        @if (Model.RequiresFreshApproval)
+        {
+            <p class="error" role="alert">
+                @if (Model.GrantsAdminScopes)
+                {
+                    <strong>This grants admin moderation access to your Civiti account.</strong>
+                }
+                Approve only if you started this connection yourself, just now, from your own
+                Claude account. If someone sent you this link, choose Deny.
+            </p>
+        }
+
+        @if (Model.StrippedScopes.Count > 0)
+        {
+            <p class="error" role="status">
+                The following scopes were requested but cannot be granted:
+                <strong>@string.Join(", ", Model.StrippedScopes)</strong>
+                (they need a Civiti admin account and a client approved for admin access).
+            </p>
+        }
+
+        <p class="gdpr-notice">
+            <strong>Privacy notice (placeholder — pending product/legal review):</strong>
+            Data returned by Civiti tools flows to your AI assistant's provider (Anthropic, OpenAI, …) according to their terms.
+            Civiti does not control how that provider stores, processes, or shares the data after it leaves us.
+            Approving here grants the listed permissions until you revoke them in your Civiti account settings.
+        </p>
+
+        <div class="actions">
+            <button type="submit" asp-page-handler="Deny" class="btn-secondary">Deny</button>
+            <button type="submit">Approve</button>
+        </div>
+    </form>
+}

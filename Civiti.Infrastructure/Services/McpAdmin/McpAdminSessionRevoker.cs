@@ -20,9 +20,11 @@ namespace Civiti.Infrastructure.Services.McpAdmin;
 /// authorization ends all chains at once.
 /// </para>
 /// <para>
-/// Shared by the two places that do this: Civiti.Api's kill-switch, when an admin's MCP access is
-/// switched off, and Civiti.Auth's five-minute sweep, which catches anything the kill-switch did
-/// not (a direct database change during an incident, a deleted profile).
+/// Shared by the places that do this: Civiti.Api's kill-switch, when an admin's MCP access is
+/// switched off; Civiti.Api again when an admin switches their own access on from off, so a grant
+/// approved while it was off doesn't start working; and Civiti.Auth's five-minute sweep, which
+/// catches anything the kill-switch did not (a direct database change during an incident, a
+/// deleted profile).
 /// </para>
 /// <para>
 /// This stops refreshes only. An access token that was already issued stays valid until it
@@ -38,6 +40,9 @@ public sealed class McpAdminSessionRevoker(
     ILogger<McpAdminSessionRevoker> logger)
 {
     public const string AdminAccessDisabledReason = "mcp_admin_disabled";
+
+    /// <summary>Reason stamped when switching access on from off closes the grants made while it was off.</summary>
+    public const string AdminAccessEnabledResetReason = "mcp_admin_enabled_reset";
 
     public static readonly string[] AdminScopes = ["civiti.admin.read", "civiti.admin.write"];
 
@@ -66,12 +71,11 @@ public sealed class McpAdminSessionRevoker(
     /// </summary>
     public async Task<McpRevocation> RevokeWithoutAdminAccessAsync(CancellationToken cancellationToken)
     {
+        // The same test the consent page and /authorize use (McpAdminAccessQueries).
+        IQueryable<string> optedInIds = McpAdminAccessQueries.OptedInSupabaseUserIds(context);
+
         List<McpSession> sessions = await ActiveAdminSessions()
-            .Where(s => !context.UserProfiles
-                .IgnoreQueryFilters()
-                .Any(u => u.SupabaseUserId == s.SupabaseUserId
-                    && !u.IsDeleted
-                    && context.McpAdminAccess.Any(a => a.UserProfileId == u.Id && a.Enabled)))
+            .Where(s => !optedInIds.Any(id => id == s.SupabaseUserId))
             .ToListAsync(cancellationToken);
 
         // OpenIddict stores an authorization's scopes as a JSON array of strings.
@@ -85,12 +89,8 @@ public sealed class McpAdminSessionRevoker(
             .Distinct()
             .ToListAsync(cancellationToken);
 
-        List<string> optedIn = await context.UserProfiles
-            .IgnoreQueryFilters()
-            .Where(u => grantHolders.Contains(u.SupabaseUserId)
-                && !u.IsDeleted
-                && context.McpAdminAccess.Any(a => a.UserProfileId == u.Id && a.Enabled))
-            .Select(u => u.SupabaseUserId)
+        List<string> optedIn = await optedInIds
+            .Where(id => grantHolders.Contains(id))
             .ToListAsync(cancellationToken);
 
         var authorizations = 0;

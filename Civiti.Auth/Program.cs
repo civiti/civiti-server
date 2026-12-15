@@ -174,6 +174,9 @@ builder.Services.AddSingleton<FreshApprovalProtector>();
 builder.Services.AddSingleton<SupabaseTokenValidator>();
 builder.Services.AddScoped<SupabaseLoginCompletion>();
 builder.Services.AddScoped<AdminScopeFilter>();
+// Read-only MCP admin opt-in. The consent page blocks, and /authorize refuses, any admin-scoped
+// grant while the user's access is off, using the same test as the sweep below (auth-design.md §9).
+builder.Services.AddScoped<IMcpAdminAccessReader, Civiti.Infrastructure.Services.McpAdmin.McpAdminAccessReader>();
 
 // Razor Pages host the /Login (provider selection + email/password) and /Consent (per-scope
 // approval) screens. Both POST back to themselves and redirect to the original /authorize URL

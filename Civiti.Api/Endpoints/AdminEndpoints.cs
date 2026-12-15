@@ -298,7 +298,9 @@ public static class AdminEndpoints
         .WithDescription(
             "Opt-in for agent-driven moderation through Civiti MCP (Civiti.Mcp/docs/auth-design.md §9.1). "
             + "An admin can switch it on only for themselves. Any admin can switch anyone's off, which also revokes "
-            + "every active admin-scoped MCP session that user holds. The MCP admin tools read this value on every call, "
+            + "every active admin-scoped MCP session that user holds. Switching it on from off first revokes the same, "
+            + "so an admin connection approved while access was off doesn't start working; connect again afterwards. "
+            + "The MCP admin tools read this value on every call, "
             + "so switching it off takes effect on the next call even for an access token that is still valid.")
         .Produces(StatusCodes.Status200OK)
         .Produces(StatusCodes.Status400BadRequest)

@@ -219,15 +219,67 @@ public class McpAdminAccessTests : IDisposable
         (await Service().GetAsync(target.SupabaseUserId)).Should().BeFalse();
     }
 
-    [Fact]
-    public async Task SwitchingOn_RevokesNothing()
+    [Theory]
+    [InlineData(null)]
+    [InlineData(false)]
+    public async Task SwitchingOn_FromOff_ClosesTheAdminGrantsMadeWhileItWasOff_BeforeStoringOn(bool? access)
     {
-        var admin = await SeedUserAsync();
+        // An admin approved a forwarded admin-connector link while access was off. The sweep spares
+        // everyone who is opted in, so switching on must close that grant itself, or it would work.
+        var admin = await SeedUserAsync(access);
+        var session = await SeedSessionAsync(admin.SupabaseUserId, "civiti.read", "civiti.admin.read");
+        var citizenSession = await SeedSessionAsync(admin.SupabaseUserId, "civiti.read", "civiti.write");
+        SeedGrant(admin.SupabaseUserId, "forwarded-grant", OpenIddictConstants.Statuses.Valid, "civiti.read", "civiti.admin.read", "civiti.admin.write");
+        SeedGrant(admin.SupabaseUserId, "citizen-grant", OpenIddictConstants.Statuses.Valid, "civiti.read", "civiti.write");
+
+        var storedWhileRevoking = new List<bool?>();
+        _authorizations.Setup(a => a.TryRevokeAsync(It.IsAny<object>(), It.IsAny<CancellationToken>()))
+            .Returns((object id, CancellationToken _) =>
+            {
+                _revokedAuthorizationIds.Add((string)id);
+                using var ctx = _dbFactory.CreateContext();
+                storedWhileRevoking.Add(ctx.McpAdminAccess.AsNoTracking().FirstOrDefault(a => a.UserProfileId == admin.Id)?.Enabled);
+                return new ValueTask<bool>(true);
+            });
+
+        var change = await Service().SetAsync(admin.SupabaseUserId, admin.SupabaseUserId, enabled: true);
+
+        change.Should().Be(new McpAdminAccessChange(McpAdminAccessChangeOutcome.Success, true, 1, 1));
+        _revokedAuthorizationIds.Should().Equal("forwarded-grant");
+        storedWhileRevoking.Should().Equal([access], "the revoke runs before access is stored as on");
+        (await ReloadAsync(session)).RevokedReason.Should().Be(McpAdminSessionRevoker.AdminAccessEnabledResetReason);
+        (await ReloadAsync(citizenSession)).RevokedAt.Should().BeNull();
+        (await StoredAccessAsync(admin.Id)).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task SwitchingOn_WhenTheRevokeFails_LeavesAccessOff()
+    {
+        var admin = await SeedUserAsync(access: false);
+        await SeedSessionAsync(admin.SupabaseUserId, "civiti.admin.read");
+        _authorizations.Setup(a => a.FindBySubjectAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Throws(new InvalidOperationException("database unavailable"));
+
+        var switchOn = () => Service().SetAsync(admin.SupabaseUserId, admin.SupabaseUserId, enabled: true);
+
+        await switchOn.Should().ThrowAsync<InvalidOperationException>();
+        (await StoredAccessAsync(admin.Id)).Should().BeFalse();
+        (await new McpAdminAccessReader(_dbFactory.CreateContext()).IsEnabledForSupabaseUserAsync(admin.SupabaseUserId)).Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SwitchingOn_WhenAlreadyOn_RevokesNothing()
+    {
+        // A repeated switch-on must not end the admin's live sessions.
+        var admin = await SeedUserAsync(access: true);
         var session = await SeedSessionAsync(admin.SupabaseUserId, "civiti.admin.read");
+        SeedGrant(admin.SupabaseUserId, "live-grant", OpenIddictConstants.Statuses.Valid, "civiti.admin.read");
 
-        await Service().SetAsync(admin.SupabaseUserId, admin.SupabaseUserId, enabled: true);
+        var change = await Service().SetAsync(admin.SupabaseUserId, admin.SupabaseUserId, enabled: true);
 
+        change.Should().Be(new McpAdminAccessChange(McpAdminAccessChangeOutcome.Success, true, 0, 0));
         (await ReloadAsync(session)).RevokedAt.Should().BeNull();
+        _revokedAuthorizationIds.Should().BeEmpty();
         _revokedTokenIds.Should().BeEmpty();
     }
 
@@ -364,6 +416,36 @@ public class McpAdminAccessTests : IDisposable
 
         revoked.Sessions.Should().Be(0);
         (await ReloadAsync(session)).RevokedReason.Should().Be("user_revoked");
+    }
+
+    // ── One opt-in test for the sweep, the consent page and /authorize ──
+
+    [Theory]
+    [InlineData("no row", false)]
+    [InlineData("disabled row", false)]
+    [InlineData("enabled row", true)]
+    [InlineData("enabled row on a deleted profile", false)]
+    [InlineData("unknown sub", false)]
+    public async Task TheReader_AgreesWithTheSweep(string caseName, bool expectedOptedIn)
+    {
+        var sub = caseName switch
+        {
+            "no row" => (await SeedUserAsync()).SupabaseUserId,
+            "disabled row" => (await SeedUserAsync(access: false)).SupabaseUserId,
+            "enabled row" => (await SeedUserAsync(access: true)).SupabaseUserId,
+            "enabled row on a deleted profile" => (await SeedUserAsync(access: true, deleted: true)).SupabaseUserId,
+            _ => "unknown-sub"
+        };
+        var session = await SeedSessionAsync(sub, "civiti.admin.read");
+        await SeedStoredAuthorizationAsync(sub, "grant", "civiti.admin.write");
+        SeedGrant(sub, "grant", OpenIddictConstants.Statuses.Valid, "civiti.admin.write");
+
+        var optedIn = await new McpAdminAccessReader(_dbFactory.CreateContext()).IsEnabledForSupabaseUserAsync(sub);
+        await Revoker().RevokeWithoutAdminAccessAsync(CancellationToken.None);
+
+        optedIn.Should().Be(expectedOptedIn, caseName);
+        ((await ReloadAsync(session)).RevokedAt is null).Should().Be(optedIn, "the sweep keeps exactly the sessions the reader lets through");
+        _revokedAuthorizationIds.Contains("grant").Should().Be(!optedIn, "and the grants");
     }
 
     /// <summary>Runs a competing write immediately before the first command containing <paramref name="trigger"/>.</summary>

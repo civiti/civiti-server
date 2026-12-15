@@ -13,6 +13,9 @@ public sealed class McpAdminAccessReader(CivitiDbContext context) : IMcpAdminAcc
         context.McpAdminAccess
             .AsNoTracking()
             .AnyAsync(a => a.UserProfileId == userProfileId && a.Enabled, cancellationToken);
+
+    public Task<bool> IsEnabledForSupabaseUserAsync(string supabaseUserId, CancellationToken cancellationToken = default) =>
+        McpAdminAccessQueries.OptedInSupabaseUserIds(context).AnyAsync(id => id == supabaseUserId, cancellationToken);
 }
 
 /// <inheritdoc />
@@ -59,13 +62,32 @@ public sealed class McpAdminAccessService(
             return new McpAdminAccessChange(McpAdminAccessChangeOutcome.CannotEnableForAnotherUser, current, 0);
         }
 
-        await WriteAsync(targetId.Value, enabled, actorId.Value, cancellationToken);
+        McpRevocation revoked;
+        if (enabled)
+        {
+            // Here the actor is the target. Switching on from off first closes every admin grant
+            // the user holds. A grant approved while access was off, for example from an /authorize
+            // link someone else started and forwarded, must not start working the moment access
+            // is switched on: the sweep spares everyone who is opted in, so it would never revoke
+            // it. The revoke runs before the write, so if it fails nothing is stored and access
+            // stays off. Switching on when access is already on revokes nothing, so a repeated
+            // call doesn't end the admin's live sessions.
+            bool alreadyOn = await McpAdminAccessQueries.OptedInSupabaseUserIds(context)
+                .AnyAsync(id => id == targetSupabaseUserId, cancellationToken);
+            revoked = alreadyOn
+                ? new McpRevocation(0, 0)
+                : await revoker.RevokeForUserAsync(targetSupabaseUserId, McpAdminSessionRevoker.AdminAccessEnabledResetReason, cancellationToken);
 
-        // Revoke on every switch-off, not only on a true→false change: a repeated call is how an
-        // operator makes sure, and revoking already-revoked sessions is a no-op.
-        McpRevocation revoked = enabled
-            ? new McpRevocation(0, 0)
-            : await revoker.RevokeForUserAsync(targetSupabaseUserId, McpAdminSessionRevoker.AdminAccessDisabledReason, cancellationToken);
+            await WriteAsync(targetId.Value, enabled, actorId.Value, cancellationToken);
+        }
+        else
+        {
+            await WriteAsync(targetId.Value, enabled, actorId.Value, cancellationToken);
+
+            // Revoke on every switch-off, not only on a true→false change: a repeated call is how an
+            // operator makes sure, and revoking already-revoked sessions is a no-op.
+            revoked = await revoker.RevokeForUserAsync(targetSupabaseUserId, McpAdminSessionRevoker.AdminAccessDisabledReason, cancellationToken);
+        }
 
         return new McpAdminAccessChange(McpAdminAccessChangeOutcome.Success, enabled, revoked.Sessions, revoked.Authorizations);
     }

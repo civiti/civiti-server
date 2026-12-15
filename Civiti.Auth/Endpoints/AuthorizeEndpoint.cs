@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Civiti.Application.Mcp;
+using Civiti.Application.Services;
 using Civiti.Auth.Authentication;
 using Civiti.Infrastructure.Data;
 using Microsoft.AspNetCore;
@@ -31,15 +32,21 @@ namespace Civiti.Auth.Endpoints;
 /// 3. <b>Cookie session + consent (or scopes don't need consent)</b> — apply
 ///    <see cref="AdminScopeFilter"/>, build the OpenIddict <see cref="ClaimsPrincipal"/>, set
 ///    claim destinations, and SignIn so the OpenIddict middleware emits the auth-code redirect.
+///    <b>Last check:</b> a code carrying an admin scope is refused with <c>access_denied</c>
+///    while the user's MCP admin access is switched off, whatever the consent page showed.
 /// </summary>
 public static class AuthorizeEndpoint
 {
+    /// <summary>The <c>error_description</c> sent with <c>access_denied</c> when admin access is off.</summary>
+    public const string AdminAccessOffDescription = "MCP admin access is switched off for this account.";
+
     public static async Task<IResult> HandleAsync(
         HttpContext httpContext,
         AdminScopeFilter adminScopeFilter,
         ConsentContextProtector consentContextProtector,
         FreshApprovalProtector freshApprovalProtector,
         CivitiDbContext dbContext,
+        IMcpAdminAccessReader adminAccessReader,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
     {
@@ -113,28 +120,7 @@ public static class AuthorizeEndpoint
                 CodeChallenge: oidcRequest.CodeChallenge,
                 // Only the admin ones: unknown names in Stripped could be anything a client sent.
                 StrippedAdminScopes: filter.Stripped.Where(s => FreshApproval.IncludesAdminScope([s])).ToList());
-            httpContext.Response.Cookies.Append(
-                AuthEndpointConstants.ConsentContextCookie,
-                consentContextProtector.Protect(ctx),
-                new CookieOptions
-                {
-                    HttpOnly = true,
-                    // Lax, NOT Strict. Browsers decide whether to attach a SameSite cookie from the
-                    // site that *initiated* the navigation, and a same-site 302 partway through the
-                    // chain doesn't reset that. Every real consent flow is cross-site-initiated:
-                    // claude.ai's "Connect" → /authorize → 302 /Consent, or Google → Supabase →
-                    // /supabase-callback → /authorize → 302 /Consent. Under Strict the browser
-                    // never sends this cookie to /Consent, so every first-time consent dies with
-                    // "Consent context missing or expired" (the PR #139 regression). Lax still
-                    // withholds the cookie from cross-site POSTs, so the Approve/Deny submit
-                    // stays protected, on top of HttpOnly, Path=/Consent, the encrypted 10-min
-                    // payload, one-time use, the antiforgery token and the form nonce. The
-                    // session and PKCE cookies are Lax for the same reason.
-                    SameSite = SameSiteMode.Lax,
-                    Secure = httpContext.Request.IsHttps,
-                    Path = AuthEndpointConstants.ConsentPath,
-                    MaxAge = TimeSpan.FromMinutes(10),
-                });
+            ConsentContextCookie.Append(httpContext.Response, consentContextProtector.Protect(ctx), httpContext.Request.IsHttps);
 
             logger.LogInformation(
                 "/authorize: cookie session present but no consent covering scopes [{Scopes}] for client {ClientId}; redirecting to /Consent",
@@ -143,6 +129,28 @@ public static class AuthorizeEndpoint
         }
 
         // Path 3 — issue the authorization code.
+
+        // The authoritative opt-in check: no code with an admin scope while MCP admin access is
+        // off. The consent page blocks such approvals too, but access can be switched off between
+        // Approve and this point, and a code issued then would be an admin grant the user never
+        // switched on. Refuse rather than strip the admin scopes: a stripped grant from a
+        // forwarded admin-connector link would still hand someone else citizen access. Same test
+        // as the sweep (IMcpAdminAccessReader.IsEnabledForSupabaseUserAsync).
+        if (FreshApproval.IncludesAdminScope(allowedScopes)
+            && !await adminAccessReader.IsEnabledForSupabaseUserAsync(supabaseUserId, cancellationToken))
+        {
+            logger.LogWarning(
+                "/authorize: refusing admin scopes for sub {Sub}, client {ClientId}: MCP admin access is switched off",
+                supabaseUserId, clientId);
+            return Results.Forbid(
+                properties: new AuthenticationProperties(new Dictionary<string, string?>(StringComparer.Ordinal)
+                {
+                    [OpenIddictServerAspNetCoreConstants.Properties.Error] = OpenIddictConstants.Errors.AccessDenied,
+                    [OpenIddictServerAspNetCoreConstants.Properties.ErrorDescription] = AdminAccessOffDescription
+                }),
+                authenticationSchemes: [OpenIddictServerAspNetCoreDefaults.AuthenticationScheme]);
+        }
+
         var identity = new ClaimsIdentity(
             authenticationType: OpenIddictServerAspNetCoreDefaults.AuthenticationScheme,
             nameType: OpenIddictConstants.Claims.Name,

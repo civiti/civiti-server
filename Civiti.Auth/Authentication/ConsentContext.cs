@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using Civiti.Auth.Endpoints;
 using Microsoft.AspNetCore.DataProtection;
 
 namespace Civiti.Auth.Authentication;
@@ -43,6 +44,12 @@ namespace Civiti.Auth.Authentication;
 /// Admin scopes the client asked for that <c>AdminScopeFilter</c> removed at /authorize, so the
 /// page can say they can't be granted. Display only; the page re-runs the filter for decisions.
 /// </param>
+/// <param name="AdminAccessBlocked">
+/// Set by <c>/Consent</c> the first time it finds that this request would grant an admin scope
+/// while the user's MCP admin access is switched off. From then on every render and Approve of
+/// this context shows the blocked page, even if access is switched on in the meantime, so a link
+/// someone else started can't be approved by switching access on and reloading. Only Deny remains.
+/// </param>
 public sealed record ConsentContext(
     string AuthorizeUrl,
     string ClientId,
@@ -52,7 +59,42 @@ public sealed record ConsentContext(
     long IssuedAtUnix,
     string Nonce,
     string? CodeChallenge = null,
-    IReadOnlyList<string>? StrippedAdminScopes = null);
+    IReadOnlyList<string>? StrippedAdminScopes = null,
+    bool AdminAccessBlocked = false);
+
+/// <summary>
+/// Writes the <see cref="ConsentContext"/> cookie. <c>/authorize</c> sets it and <c>/Consent</c>
+/// writes it again when it marks the context blocked; both go through here so the options can't
+/// drift apart.
+/// </summary>
+internal static class ConsentContextCookie
+{
+    public static void Append(HttpResponse response, string protectedContext, bool secure) =>
+        response.Cookies.Append(
+            AuthEndpointConstants.ConsentContextCookie,
+            protectedContext,
+            new CookieOptions
+            {
+                HttpOnly = true,
+                // Lax, NOT Strict. Browsers decide whether to attach a SameSite cookie from the
+                // site that *initiated* the navigation, and a same-site 302 partway through the
+                // chain doesn't reset that. Every real consent flow is cross-site-initiated:
+                // claude.ai's "Connect" → /authorize → 302 /Consent, or Google → Supabase →
+                // /supabase-callback → /authorize → 302 /Consent. Under Strict the browser
+                // never sends this cookie to /Consent, so every first-time consent dies with
+                // "Consent context missing or expired" (the PR #139 regression). Lax still
+                // withholds the cookie from cross-site POSTs, so the Approve/Deny submit
+                // stays protected, on top of HttpOnly, Path=/Consent, the encrypted 10-min
+                // payload, one-time use, the antiforgery token and the form nonce. The
+                // session and PKCE cookies are Lax for the same reason.
+                SameSite = SameSiteMode.Lax,
+                Secure = secure,
+                Path = AuthEndpointConstants.ConsentPath,
+                // The payload's IssuedAtUnix is what expires it; rewriting the cookie keeps the
+                // original mint time, so it never extends the 10 minutes.
+                MaxAge = TimeSpan.FromMinutes(10),
+            });
+}
 
 public sealed class ConsentContextProtector(IDataProtectionProvider provider)
 {
