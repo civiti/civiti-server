@@ -33,7 +33,9 @@ public interface IMcpAdminAccessService
     /// kill-switch for a compromised or departing colleague. Switching off revokes every active
     /// admin-scoped MCP session the target holds, in the same call. Switching on from off does
     /// the same, before access is stored as on, so no admin grant approved while access was off
-    /// survives it.
+    /// can refresh afterwards. Neither ends an access token already issued: it stays valid until it
+    /// expires, up to 15 minutes, and the MCP admin gate checks only this switch, so such a token
+    /// passes again once access is on.
     /// </summary>
     Task<McpAdminAccessChange> SetAsync(
         string actorSupabaseUserId,

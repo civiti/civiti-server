@@ -4,6 +4,7 @@ using Civiti.Domain.Exceptions;
 using Civiti.Mcp.Authorization;
 using FluentAssertions;
 using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using OpenIddict.Abstractions;
@@ -28,11 +29,11 @@ public class McpAdminContextTests
         _access.Setup(a => a.IsEnabledAsync(ProfileId, It.IsAny<CancellationToken>())).ReturnsAsync(true);
     }
 
-    private McpAdminContext Gate(ClaimsPrincipal principal)
+    private McpAdminContext Gate(ClaimsPrincipal principal, ILogger<McpAdminContext>? logger = null)
     {
         var accessor = new Mock<IHttpContextAccessor>();
         accessor.SetupGet(a => a.HttpContext).Returns(new DefaultHttpContext { User = principal });
-        return new McpAdminContext(accessor.Object, _users.Object, _access.Object, NullLogger<McpAdminContext>.Instance);
+        return new McpAdminContext(accessor.Object, _users.Object, _access.Object, logger ?? NullLogger<McpAdminContext>.Instance);
     }
 
     private static ClaimsPrincipal Token(string? scope, string? role = "admin", string? sub = Sub, string? clientId = "claude-code")
@@ -258,5 +259,49 @@ public class McpAdminContextTests
     public async Task Describe_SaysNothing_WhenAnonymous()
     {
         (await Gate(Anonymous).DescribeAsync()).Should().BeNull();
+    }
+
+    /// <summary>
+    /// An admin tool call logs its refusal; whoami must too, or whoever holds an admin-scoped token
+    /// after a switch-off could poll it quietly to see when access comes back on.
+    /// </summary>
+    [Fact]
+    public async Task Describe_LogsARefusal_AtInformation()
+    {
+        _access.Setup(a => a.IsEnabledAsync(ProfileId, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        var logger = new Mock<ILogger<McpAdminContext>>();
+
+        await Gate(Token("civiti.read civiti.admin.read"), logger.Object).DescribeAsync();
+
+        logger.Verify(l => l.Log(
+            LogLevel.Information,
+            It.IsAny<EventId>(),
+            It.Is<It.IsAnyType>((state, _) => state.ToString()!.Contains("mcp_admin_disabled")
+                && state.ToString()!.Contains(Sub)
+                && state.ToString()!.Contains("claude-code")),
+            It.IsAny<Exception?>(),
+            It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Once);
+        logger.Verify(l => l.Log(
+            LogLevel.Warning,
+            It.IsAny<EventId>(),
+            It.IsAny<It.IsAnyType>(),
+            It.IsAny<Exception?>(),
+            It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Describe_LogsNothing_WhenTheToolsAreAvailable()
+    {
+        var logger = new Mock<ILogger<McpAdminContext>>();
+
+        var status = await Gate(Token("civiti.read civiti.admin.read"), logger.Object).DescribeAsync();
+
+        status!.ToolsAvailable.Should().BeTrue();
+        logger.Verify(l => l.Log(
+            It.IsAny<LogLevel>(),
+            It.IsAny<EventId>(),
+            It.IsAny<It.IsAnyType>(),
+            It.IsAny<Exception?>(),
+            It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Never);
     }
 }

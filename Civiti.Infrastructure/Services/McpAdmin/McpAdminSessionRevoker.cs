@@ -22,15 +22,16 @@ namespace Civiti.Infrastructure.Services.McpAdmin;
 /// <para>
 /// Shared by the places that do this: Civiti.Api's kill-switch, when an admin's MCP access is
 /// switched off; Civiti.Api again when an admin switches their own access on from off, so a grant
-/// approved while it was off doesn't start working; and Civiti.Auth's five-minute sweep, which
-/// catches anything the kill-switch did not (a direct database change during an incident, a
-/// deleted profile).
+/// approved while it was off can't keep refreshing once access is on; and Civiti.Auth's
+/// five-minute sweep, which catches anything the kill-switch did not (a direct database change
+/// during an incident, a deleted profile).
 /// </para>
 /// <para>
 /// This stops refreshes only. An access token that was already issued stays valid until it
 /// expires, up to 15 minutes, because Civiti.Mcp validates tokens without asking Civiti.Auth. The
 /// cut-off that takes effect at once is the admin gate in Civiti.Mcp, which reads the opt-in from
-/// the database on every call.
+/// the database on every call. The same goes the other way: after a switch-on from off, such a
+/// token passes the gate again until it expires.
 /// </para>
 /// </summary>
 public sealed class McpAdminSessionRevoker(

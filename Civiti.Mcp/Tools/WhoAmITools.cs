@@ -20,7 +20,11 @@ namespace Civiti.Mcp.Tools;
 [McpServerToolType]
 public sealed class WhoAmITools(IHttpContextAccessor httpContextAccessor, IMcpAdminContext adminContext)
 {
-    /// <summary>Every scope Civiti.Auth can grant, in the order whoami lists them.</summary>
+    /// <summary>
+    /// Every scope Civiti.Auth can grant, in the order whoami lists them. A copy of
+    /// <c>AdminScopeFilter.KnownScopes</c> in Civiti.Auth, which Civiti.Mcp doesn't reference;
+    /// <c>WhoAmIToolsTests</c> fails if the two sets differ.
+    /// </summary>
     private static readonly string[] KnownScopes = new[]
     {
         McpAdminContext.AdminReadScope,

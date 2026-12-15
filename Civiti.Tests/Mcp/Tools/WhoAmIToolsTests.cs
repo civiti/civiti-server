@@ -1,6 +1,8 @@
+using System.Reflection;
 using System.Security.Claims;
 using System.Text.Json;
 using Civiti.Application.Services;
+using Civiti.Auth.Endpoints;
 using Civiti.Mcp.Authorization;
 using Civiti.Mcp.Serialization;
 using Civiti.Mcp.Tools;
@@ -157,5 +159,18 @@ public class WhoAmIToolsTests
         }
         json.GetRawText().Should().NotContain(Sub).And.NotContain(Issuer).And.NotContain("civiti-mcp");
         json.GetRawText().Should().NotContain(ProfileId.ToString());
+    }
+
+    /// <summary>
+    /// whoami keeps its own copy of the scopes Civiti.Auth can grant, because Civiti.Mcp doesn't
+    /// reference Civiti.Auth. A scope added to <c>AdminScopeFilter</c> alone would never be listed.
+    /// </summary>
+    [Fact]
+    public void KnownScopes_AreExactlyTheScopesCivitiAuthCanGrant()
+    {
+        static IEnumerable<string> KnownScopesOf(Type type) =>
+            (IEnumerable<string>)type.GetField("KnownScopes", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)!;
+
+        KnownScopesOf(typeof(WhoAmITools)).Should().BeEquivalentTo(KnownScopesOf(typeof(AdminScopeFilter)));
     }
 }

@@ -67,9 +67,11 @@ public sealed class McpAdminAccessService(
         {
             // Here the actor is the target. Switching on from off first closes every admin grant
             // the user holds. A grant approved while access was off, for example from an /authorize
-            // link someone else started and forwarded, must not start working the moment access
-            // is switched on: the sweep spares everyone who is opted in, so it would never revoke
-            // it. The revoke runs before the write, so if it fails nothing is stored and access
+            // link someone else started and forwarded, must not keep refreshing once access is
+            // switched on: the sweep spares everyone who is opted in, so it would never revoke
+            // it. This stops refreshes only; an access token already issued under such a grant
+            // passes the gate until it expires, up to 15 minutes (see McpAdminSessionRevoker).
+            // The revoke runs before the write, so if it fails nothing is stored and access
             // stays off. Switching on when access is already on revokes nothing, so a repeated
             // call doesn't end the admin's live sessions.
             bool alreadyOn = await McpAdminAccessQueries.OptedInSupabaseUserIds(context)

@@ -58,6 +58,15 @@ public sealed class McpAdminContext(
         // check, reason and message is exactly what that admin tool call would get.
         var scope = user.HasCivitiScope(AdminReadScope) ? AdminReadScope : AdminWriteScope;
         Evaluation evaluation = await EvaluateAsync(user, scope, isToolCall: false, cancellationToken);
+        if (evaluation.Context is null)
+        {
+            // Not a refused call, so not a warning; but leave a trace. Without it, whoever holds an
+            // admin-scoped token that is still valid after a switch-off could poll this quietly
+            // to see when access comes back on, which an admin tool call would log.
+            logger.LogInformation("MCP whoami on an admin-scoped token: sub {Sub} (client {ClientId}) would be refused with {Reason}",
+                user.FindFirst(OpenIddictConstants.Claims.Subject)?.Value, ClientIdOf(user), evaluation.Reason);
+        }
+
         return new AdminGateStatus(evaluation.Context is not null, evaluation.Reason, evaluation.Message);
     }
 
@@ -72,8 +81,8 @@ public sealed class McpAdminContext(
 
     /// <summary>
     /// The gate's checks, in order; the first that fails decides the reason. Shared by the tool
-    /// gate and <see cref="DescribeAsync"/>, so the two can never disagree. Refusals are logged
-    /// only for a tool call: a diagnostic isn't a refused call.
+    /// gate and <see cref="DescribeAsync"/>, so the two can never disagree. Only a tool call logs
+    /// its refusal here, as a warning; <see cref="DescribeAsync"/> logs its own at Information.
     /// </summary>
     private async Task<Evaluation> EvaluateAsync(
         ClaimsPrincipal? user, string requiredScope, bool isToolCall, CancellationToken cancellationToken)
