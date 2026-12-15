@@ -196,6 +196,8 @@ Each allow-list entry carries a `civiti.allows_admin_scopes` property. **Only `c
 
 **Scope names are exact on both sides.** OpenIddict splits `scope` on spaces only, so `"\tciviti.admin.read"` is one opaque name to Civiti.Auth. Until 2026-12 such a name passed every gate here as an unknown scope, while `Civiti.Mcp` trimmed whitespace when reading the token and took it for `civiti.admin.read`. Any client could thereby obtain an admin-equivalent token for an admin who approved the request; the MCP admin opt-in still refused every admin tool call. Now `AdminScopeFilter` drops unknown names (also on refresh, which cleans existing tokens), and `Civiti.Mcp` compares names exactly without trimming.
 
+Separately, `/authorize` refuses a code that would carry an admin scope while the user's MCP admin access is off (§9). It refuses rather than strips, and it isn't part of the filter, so refreshes don't read the opt-in.
+
 `Program.cs` calls `IgnoreScopePermissions()`, because real clients request scopes they weren't registered for and OpenIddict would otherwise reject them. That makes `AdminScopeFilter` the only per-client scope gate. Any change to it, its call sites or that option has to be reviewed together, and a new privileged scope must be added to `AdminScopeFilter.AdminScopes`.
 
 The admin tools ([`tool-inventory.md` §3](tool-inventory.md#3-admin-tools)) consume these scopes through the `IMcpAdminContext` gate. §9 describes how an admin's client obtains them.
@@ -232,11 +234,17 @@ Razor Page inside `Civiti.Auth`, reached from `/authorize` when no stored consen
 
 **Consent is all-or-nothing.** There are no per-scope toggles and no remember checkbox. Approve always stores a `McpUserClientPreferences` row for that user and client, unioned with any earlier grant, so a later `/authorize` for the same scopes skips this page. **The exception: a remembered row never covers a grant that includes an admin scope, or any grant to a shared-relay client** (`claude-ai`, `claude-ai-admin`, `chatgpt-connector`: allow-listed ids on a vendor's web callback, which anyone can use). For those, Approve sets a one-time `FreshApproval` cookie (encrypted, `Path=/authorize`, two minutes) bound to the user, client, `redirect_uri`, `state`, PKCE challenge and scopes of that request, and `/authorize` issues the code only against it, consuming it on every read. So every such code follows this page and its warning (§9). DCR clients keep remembered consent: each registration has its own id, so a link someone else started shows this page the first time anyway. `/authorize` sends the user back on the lowercase `/authorize` path whatever casing the request used, because browsers match the cookie's path case-sensitively. Deny signs the user out of the Civiti.Auth session and returns `access_denied` to the client. DCR issues a new `client_id` on each registration, so re-adding a connector asks for consent again.
 
+**Blocked while MCP admin access is off.** When the grant would include an admin scope and the user's MCP admin access (§9) is off, the page shows a final blocked state instead. It has the client header, the heading "Civiti admin access is switched off", what to do if the user started the connection (switch access on at civiti.ro → Admin → Asistent AI, then connect again from their own Claude) and what to do if someone sent the link (close the page and don't switch access on for it). It has no scope list, no Approve button, no admin warning and no link. Its one button, "Return to Claude", runs Deny, so the client gets the usual `access_denied`.
+- **Sticky for that request.** The page writes the consent context cookie again with `AdminAccessBlocked` set, keeping its nonce and mint time. A reload, or an Approve POST, of the same context stays blocked even if access is switched on meanwhile. Approve then stores no preference and sets no `FreshApproval`.
+- **No retry in the same flow.** After switching access on, the admin starts again from their own Claude. Otherwise someone who received a forwarded link, told by the page that access is off, could switch it on, reload and approve the sender's request.
+- **Per consent context only.** Opening the same `/authorize` link again starts a new context, which a user whose access is now on can approve. The `FreshApproval` warning still applies to it, and switching on (§9) has already revoked any grant approved before.
+- **Not the gate.** The page only explains. `/authorize` refuses such a code on its own (§9).
+
 The page is in English only.
 
 ### Consent cookie
 
-`/authorize` passes the OAuth context to `/Consent` in `civiti_auth_consent_ctx`, a cookie encrypted with Data Protection. It is `HttpOnly`, limited to `Path=/Consent`, valid for 10 minutes and used once. A nonce in the form ties each submit to its cookie, so two tabs can't approve each other's client.
+`/authorize` passes the OAuth context to `/Consent` in `civiti_auth_consent_ctx`, a cookie encrypted with Data Protection. It is `HttpOnly`, limited to `Path=/Consent`, valid for 10 minutes and used once. The exception is a blocked admin request (§7): the page rewrites the cookie with the block set and keeps it until Deny or expiry. A nonce in the form ties each submit to its cookie, so two tabs can't approve each other's client.
 
 **It must stay `SameSite=Lax`.** Browsers decide whether to send a `SameSite` cookie from the site that started the navigation, and a same-site redirect partway through doesn't reset that. Every real consent flow starts elsewhere: claude.ai's Connect button, or Google → Supabase → `/supabase-callback`. Under `Strict`, the cookie never reaches `/Consent`, and every first-time consent fails with "Consent context missing or expired". That was the regression fixed in #161. `Lax` still withholds the cookie from cross-site POSTs, so the Approve and Deny submits stay protected, on top of the antiforgery token and the nonce. The session and PKCE cookies are `Lax` for the same reason.
 
@@ -251,7 +259,7 @@ Engineering owns the scaffold, the string keys, and the layout. **Final copy, in
 | `civiti.read` | Read-only citizen tools. |
 | `civiti.write` | Citizen write tools. |
 | `offline_access` | Issue a refresh token. |
-| `civiti.admin.read` | The admin read tools. Issuable to the allow-listed `claude-ai-admin` and `claude-code` clients for Supabase `admin` users; using it also needs MCP admin access switched on (§9). |
+| `civiti.admin.read` | The admin read tools. Issuable to the allow-listed `claude-ai-admin` and `claude-code` clients for Supabase `admin` users whose MCP admin access is switched on; using it needs that access on too, checked on every call (§9). |
 | `civiti.admin.write` | The admin propose/confirm tools, on the same terms as `civiti.admin.read`. The two are independent. |
 
 Civiti.Auth's metadata and `/mcp`'s protected resource metadata advertise `civiti.read`, `civiti.write` and `offline_access` (the AS) or the first two (`/mcp`). The admin scopes are deliberately not there, because every citizen connector would then request them and have them stripped. They are advertised only by the admin connector, `/mcp/admin` (§9).
@@ -270,14 +278,14 @@ The admin tools are built (see [`tool-inventory.md` §3](tool-inventory.md#3-adm
 
 So an admin adds a second connector at `/mcp/admin` with `claude-ai-admin` as its client id (claude.ai's "Your own OAuth client"), or `claude mcp add --client-id claude-code` in Claude Code. The README's [Connecting as an admin](../README.md#connecting-as-an-admin) has the steps. A claude.ai connector also reaches Claude Desktop, mobile and Claude Code signed in with a claude.ai account, because claude.ai holds its tokens. Tokens keep the fixed `civiti-mcp` audience whichever `resource` the client sent, so they work on both endpoints, and a token without an admin scope simply sees no admin tools on `/mcp/admin`.
 
-**What the client id does and doesn't protect.** `claude-ai-admin` is public, like every client id. The code can only be delivered to claude.ai, which pairs it with the PKCE verifier of the flow it started, so the tokens land in the Claude account that started the flow. The remaining risk is a forwarded link: someone starts the flow in their own Claude account and gets an admin to sign in and approve it. So no code for an admin scope, and no code at all for `claude-ai-admin`, is issued on remembered consent: every one needs the user to approve that exact request on the consent page (§7), which warns to approve only a connection they started themselves. Without this, an admin who had approved the admin connector once would have no page to see, and a forwarded link would be approved silently, with or without the admin scopes in it. The opt-in below, the two-step confirm, the audit trail and the kill-switch bound what such a token could do.
+**What the client id does and doesn't protect.** `claude-ai-admin` is public, like every client id. The code can only be delivered to claude.ai, which pairs it with the PKCE verifier of the flow it started, so the tokens land in the Claude account that started the flow. The remaining risk is a forwarded link: someone starts the flow in their own Claude account and gets an admin to sign in and approve it. So no code for an admin scope, and no code at all for `claude-ai-admin`, is issued on remembered consent: every one needs the user to approve that exact request on the consent page (§7), which warns to approve only a connection they started themselves. Without this, an admin who had approved the admin connector once would have no page to see, and a forwarded link would be approved silently, with or without the admin scopes in it. No admin code is issued while the admin's opt-in below is off, and the two-step confirm, the audit trail and the kill-switch bound what such a token could do.
 
 What a call has to pass is unchanged from the design, item by item:
 
 1. **Opt-in per admin.** An admin's access must be switched on in the `McpAdminAccess` table. No row means off. It is set through Civiti.Api, never through MCP.
    - **Endpoint:** `PUT /api/admin/users/{supabaseUserId}/mcp-admin-access` with `{"enabled": true|false}`; `GET` reads it.
    - **Who may change it:** an admin can switch it on only for themselves, so nobody is opted in to agent-driven moderation by someone else. Any admin can switch anyone's off.
-   - **No web toggle yet.** Use Swagger or curl until civiti-web adds one.
+   - **Where:** on civiti.ro, Admin → Asistent AI (`/admin/asistent-ai`) switches it through this endpoint. The endpoint still works directly, with the admin's own Supabase access token.
 
    *Deviation:* the design put this on `UserProfile.McpAdminAccessEnabled`. On Railway, Civiti.Mcp and Civiti.Auth can go live before Civiti.Api has migrated; on 2026-11-21 both were live about 40 seconds earlier. A new `UserProfiles` column would break every profile query in those hosts for that window, sign-in included. A new table only affects the admin gate, which then fails closed.
 
@@ -286,6 +294,12 @@ What a call has to pass is unchanged from the design, item by item:
    - **Revocation.** The same request revokes all of that user's admin-capable MCP access. `McpAdminSessionRevoker` finds every still-valid OpenIddict authorization of the user that carries an admin scope, then revokes it together with all of its tokens (`RevokeByAuthorizationIdAsync`). It also stamps the matching `McpSessions` rows revoked with reason `mcp_admin_disabled`.
      - **Why authorizations:** revoking the one refresh token an `McpSessions` row points at isn't enough. That row is kept per user and client, so a second sign-in from the same client starts a second token chain the row no longer links to. Each code grant has its own authorization, and rotated refresh tokens keep its id, so revoking the authorization ends every chain.
      - **Hosting:** Civiti.Api registers OpenIddict Core (`AddOpenIddict().AddCore().UseEntityFrameworkCore()` over the shared `CivitiDbContext`) for the managers this needs. No OpenIddict server or validation runs there.
+
+   **Switching access on from off closes earlier admin grants.** Before it stores "on", the same request revokes every admin-scoped authorization and session the user holds, through the same revoker, with reason `mcp_admin_enabled_reset`. If the revoke fails, nothing is stored and access stays off. Switching on when it's already on revokes nothing, so the admin's live sessions survive a repeated call. Without this, a grant approved while access was off, for example from a forwarded link, would start working the moment access was switched on, because the sweep spares everyone who is opted in. The admin connects after switching on.
+
+   **`/authorize` refuses admin codes while access is off.** Right before it issues a code, `/authorize` refuses with `access_denied` ("MCP admin access is switched off for this account.") when the grant includes an admin scope and the user's access is off, and logs the `sub` and client id. It refuses; it never strips the admin scopes. This is the authoritative check, and it also covers access switched off between Approve and the code. The consent page's blocked state (§7) only explains it. Neither `AdminScopeFilter` nor the refresh path reads the opt-in.
+
+   **One opt-in test.** The sweep, switching on, the consent page and `/authorize` all use `McpAdminAccessQueries.OptedInSupabaseUserIds`: a live, non-deleted profile with an enabled `McpAdminAccess` row. Civiti.Auth reads it through `IMcpAdminAccessReader.IsEnabledForSupabaseUserAsync`. So none of them can let through a grant another would revoke.
 
    **The five-minute sweep** in Civiti.Auth also revokes the admin-capable access of anyone not opted in, through the same revoker. It finds admin-scoped authorizations directly in OpenIddict's table as well as through `McpSessions`, because a session row's scopes are replaced on each sign-in, so a later citizen-only sign-in would hide an earlier admin grant. That covers anything that bypassed the endpoint, such as a direct database change or a deleted profile. The check reads only the database, so it runs on every pass, including those the `SUPABASE_SERVICE_KEY` guard skips.
 2. **Stricter rate limits.** Proposals and confirms are each limited to 10 a minute and 60 an hour per admin, in process. Civiti-MCP runs one replica.
@@ -302,7 +316,7 @@ What a call has to pass is unchanged from the design, item by item:
 - **Automatic:**
   - On refresh, if the Supabase user is gone or banned, the refresh is denied. A changed role updates the claim and strips admin scopes.
   - The 5-minute sweep revokes sessions carrying admin scopes when the user is gone, banned, or no longer `admin` (§4), or hasn't switched on MCP admin access (§9).
-- **By an admin:** switching a user's MCP admin access off revokes their admin-scoped sessions at once (§9). It ends whole sessions, citizen scopes included.
+- **By an admin:** switching a user's MCP admin access off revokes their admin-scoped sessions at once (§9). It ends whole sessions, citizen scopes included. An admin switching their own access on from off revokes the same, so grants made while it was off end too.
 
 **Revoking stops refreshes, not access tokens.** `Civiti.Mcp` validates JWTs without calling `Civiti.Auth`, so an issued access token keeps working for up to 15 minutes.
 
@@ -312,8 +326,21 @@ What a call has to pass is unchanged from the design, item by item:
 
 1. **Revocation for users.** The consent notice promises revocation in account settings, but no such page exists in `civiti-web`, and `Civiti.Api` exposes no MCP session data for one to read.
 2. **Privacy notice.** The production text is still a placeholder awaiting product/legal review (§7).
+3. **CIMD (Client ID Metadata Documents).** It would spare admins typing the `claude-ai-admin` client id. It first needs admin scopes bound to the `/mcp/admin` resource. Civiti ignores the RFC 8707 `resource` parameter and pins every token's audience to `civiti-mcp`, and the same tools are served on `/mcp` and `/mcp/admin`. With one shared claude.ai client id, nothing would then keep admin scopes off a citizen connector. A separate decision.
 
 ## 12. Resolved decisions (log)
+
+- **2026-12-15** — **Switching MCP admin access on could activate a grant approved while it was off.**
+  - **The hole.** `AdminScopeFilter` doesn't read the opt-in, so an admin whose access was off could approve a forwarded `claude-ai-admin` link and the code carried admin scopes. If they then switched access on within five minutes, the sweep, which spares everyone opted in, never revoked the grant, and the per-call gate passed. The opt-in no longer came before the approval; it only decided whether an earlier approval started working. Switching on needed curl until now; the civiti.ro page makes it two clicks.
+  - **Fixes.**
+    - Switching on from off revokes the user's admin grants before storing "on" (§9).
+    - `/authorize` refuses an admin code with `access_denied` while access is off, right before issuing it (§9).
+    - The consent page shows a final blocked state for such a request, sticky for that consent context, with no retry in the same flow (§7).
+    - The sweep, switching on, the consent page and `/authorize` share one opt-in query.
+    - Admin gate refusals say what to do next and name civiti.ro → Admin → Asistent AI. `whoami` returns no account identifiers, and shows the gate's verdict only to a token that carries an admin scope.
+  - **Rejected: stripping the admin scopes at `/authorize` or on the consent page.** A forwarded admin-connector link would still give whoever started it a citizen grant, which the sweep never revokes because it only matches admin-scoped grants. On `claude-code`, which isn't a shared-relay client, a remembered citizen consent would then issue that code with no page at all. Doing it in `AdminScopeFilter` would also run on every refresh, where a brief switch-off or database error would drop admin scopes from a live session for good.
+  - **Rejected: an information-only consent notice** that kept Approve and said the connection would close within minutes. It describes the attack's own order, approve and then switch on, and the grant survived that.
+  - **Unchanged:** `AdminScopeFilter`, its call sites, `IgnoreScopePermissions()`, the token and refresh path, and the sweep's rules.
 
 - **2026-12-14** — **A route to the admin scopes: the admin connector.**
   - **Discovery.** `/mcp/admin` serves the same MCP server with its own protected resource metadata, and its `401` names the four Civiti scopes plus `offline_access`, so Claude requests them and still gets a refresh token. `/mcp` and the AS metadata are unchanged, so citizen connectors never ask for admin scopes.
