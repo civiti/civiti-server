@@ -1,22 +1,39 @@
 using System.ComponentModel;
+using System.Text.Json.Serialization;
+using Civiti.Mcp.Authorization;
 using ModelContextProtocol.Server;
 using OpenIddict.Abstractions;
 
 namespace Civiti.Mcp.Tools;
 
 /// <summary>
-/// v1c diagnostic tool. Reflects the validated principal back to the caller so an MCP client
-/// can confirm the bearer-token handshake end-to-end without needing one of the §2.1 citizen
-/// tools (those land in PR 2). Reachable on both <c>/mcp</c> (where it returns the JWT
-/// claims) and <c>/mcp/public</c> (where it returns <c>authenticated: false</c>) — same tool
-/// either way; the asymmetry is whether OpenIddict.Validation populated a principal upstream.
+/// Connection check, served on every mount: <c>/mcp</c>, <c>/mcp/admin</c> and <c>/mcp/public</c>.
+/// Says whether the request is signed in and which Civiti scopes the token carries. Only on a token
+/// that carries an admin scope does it add whether the admin tools are available and, if not, the
+/// admin gate's own reason and message (<see cref="IMcpAdminContext.DescribeAsync"/>).
+/// <para>
+/// It returns no account identifiers: no <c>sub</c>, role, issuer or audience (#116). A token
+/// without an admin scope gets the same answer whatever the account's role, so no connected app
+/// learns from it who is an admin, and nothing is read from the database for it.
+/// </para>
 /// </summary>
 [McpServerToolType]
-public sealed class WhoAmITools(IHttpContextAccessor httpContextAccessor)
+public sealed class WhoAmITools(IHttpContextAccessor httpContextAccessor, IMcpAdminContext adminContext)
 {
+    /// <summary>Every scope Civiti.Auth can grant, in the order whoami lists them.</summary>
+    private static readonly string[] KnownScopes = new[]
+    {
+        McpAdminContext.AdminReadScope,
+        McpAdminContext.AdminWriteScope,
+        "civiti.read",
+        "civiti.write",
+        OpenIddictConstants.Scopes.OfflineAccess,
+        OpenIddictConstants.Scopes.OpenId
+    }.Order(StringComparer.Ordinal).ToArray();
+
     [McpServerTool(Name = "whoami")]
-    [Description("Return the authenticated principal's subject, scopes, and role. Returns authenticated=false on the anonymous /mcp/public endpoint.")]
-    public object WhoAmI()
+    [Description("Check this connection: whether it is signed in, which Civiti scopes it has and, on an admin connection, whether the admin tools are available and why not. Returns no account identifiers.")]
+    public async Task<object> WhoAmI(CancellationToken cancellationToken = default)
     {
         var user = httpContextAccessor.HttpContext?.User;
         if (user?.Identity is not { IsAuthenticated: true })
@@ -24,24 +41,31 @@ public sealed class WhoAmITools(IHttpContextAccessor httpContextAccessor)
             return new { authenticated = false };
         }
 
-        // Scope claims: OpenIddict.Validation surfaces scopes both as the standard "scope"
-        // claim (RFC 9068) and OpenIddict's private "oi_scp" claim. Read both, dedupe, return
-        // a stable shape the diagnostic caller doesn't have to reason about.
-        var scopes = user.FindAll(OpenIddictConstants.Claims.Scope)
-            .Concat(user.FindAll(OpenIddictConstants.Claims.Private.Scope))
-            .Select(c => c.Value)
-            .Distinct(StringComparer.Ordinal)
-            .OrderBy(s => s, StringComparer.Ordinal)
-            .ToArray();
+        // Matched the way the gates match them: the space-separated "scope" claim is split on
+        // spaces, OpenIddict's per-scope claims are read too, and names compare exactly. Anything
+        // that isn't a known Civiti scope is left out.
+        var scopes = KnownScopes.Where(user.HasCivitiScope).ToArray();
+
+        AdminGateStatus? admin = await adminContext.DescribeAsync(cancellationToken);
+        if (admin is null)
+        {
+            return new { authenticated = true, scopes };
+        }
 
         return new
         {
             authenticated = true,
-            sub = user.FindFirst(OpenIddictConstants.Claims.Subject)?.Value,
-            role = user.FindFirst(OpenIddictConstants.Claims.Role)?.Value,
             scopes,
-            audience = user.FindAll(OpenIddictConstants.Claims.Audience).Select(c => c.Value).ToArray(),
-            issuer = user.FindFirst(OpenIddictConstants.Claims.Issuer)?.Value
+            admin = new AdminStatus(admin.ToolsAvailable, admin.Reason, admin.Message)
         };
     }
+
+    /// <summary>
+    /// The admin part of the answer. <c>reason</c> and <c>message</c> are written even when null
+    /// (the MCP serializer otherwise omits nulls), so the shape is the same either way.
+    /// </summary>
+    internal sealed record AdminStatus(
+        [property: JsonPropertyName("toolsAvailable")] bool ToolsAvailable,
+        [property: JsonPropertyName("reason"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Reason,
+        [property: JsonPropertyName("message"), JsonIgnore(Condition = JsonIgnoreCondition.Never)] string? Message);
 }

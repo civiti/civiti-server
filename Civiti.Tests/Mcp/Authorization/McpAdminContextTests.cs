@@ -50,6 +50,9 @@ public class McpAdminContextTests
     private static string? ReasonOf(CitizenAuthResult<AdminContext> result) =>
         result.ErrorPayload?.GetType().GetProperty("reason")?.GetValue(result.ErrorPayload) as string;
 
+    private static string? MessageOf(CitizenAuthResult<AdminContext> result) =>
+        result.ErrorPayload?.GetType().GetProperty("message")?.GetValue(result.ErrorPayload) as string;
+
     public static TheoryData<string, string?, string?, string> RefusedCallers => new()
     {
         // name, scope, role, expected reason (checked on both the read and the write gate)
@@ -155,5 +158,105 @@ public class McpAdminContextTests
 
         result.Authorized.Should().BeTrue();
         result.Context.Should().Be(new AdminContext(Sub, ProfileId, "claude-code"));
+    }
+
+    // ── Messages: each refusal says what to do next ──────────────────────────────────
+
+    [Fact]
+    public async Task EachRefusal_SaysWhatToDoNext()
+    {
+        ReasonAndMessage(await Gate(Anonymous).RequireAdminReadAsync())
+            .Should().Be(("unauthenticated", "Bearer token required."));
+
+        ReasonAndMessage(await Gate(Token("civiti.read civiti.write")).RequireAdminReadAsync())
+            .Should().Be(("missing_scope",
+                "This connection wasn't granted 'civiti.admin.read'. Admin tools need the separate Civiti admin connector; "
+                + "the steps are at https://civiti.ro/admin/asistent-ai (civiti.ro → Admin → Asistent AI)."));
+        ReasonAndMessage(await Gate(Token("civiti.read civiti.write")).RequireAdminWriteAsync())
+            .Should().Be(("missing_scope",
+                "This connection wasn't granted 'civiti.admin.write'. Admin tools need the separate Civiti admin connector; "
+                + "the steps are at https://civiti.ro/admin/asistent-ai (civiti.ro → Admin → Asistent AI)."));
+
+        ReasonAndMessage(await Gate(Token("civiti.admin.read", sub: null)).RequireAdminReadAsync())
+            .Should().Be(("missing_subject", "Bearer token has no sub claim."));
+
+        ReasonAndMessage(await Gate(Token("civiti.admin.read", role: "user")).RequireAdminReadAsync())
+            .Should().Be(("not_admin", "Admin tools are for Civiti admins only, and this account isn't one."));
+
+        _users.Setup(u => u.GetUserIdAsync(Sub, It.IsAny<CancellationToken>())).ReturnsAsync((Guid?)null);
+        ReasonAndMessage(await Gate(Token("civiti.admin.read")).RequireAdminReadAsync())
+            .Should().Be(("user_profile_missing",
+                "No active Civiti profile is linked to this account, so the admin tools aren't available."));
+
+        _users.Setup(u => u.GetUserIdAsync(Sub, It.IsAny<CancellationToken>())).ReturnsAsync(ProfileId);
+        _access.Setup(a => a.IsEnabledAsync(ProfileId, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        ReasonAndMessage(await Gate(Token("civiti.admin.read")).RequireAdminReadAsync())
+            .Should().Be(("mcp_admin_disabled",
+                "MCP admin access is switched off for this account. The account's owner can switch it on at "
+                + "https://civiti.ro/admin/asistent-ai (civiti.ro → Admin → Asistent AI), then connect the admin connector again. "
+                + "It can't be switched on from here."));
+    }
+
+    private static (string?, string?) ReasonAndMessage(CitizenAuthResult<AdminContext> result) =>
+        (ReasonOf(result), MessageOf(result));
+
+    // ── DescribeAsync: the same checks, for whoami ───────────────────────────────────
+
+    public static TheoryData<string, string?, string?, bool?, bool> AdminScopedCallers => new()
+    {
+        // name, role, sub, opt-in (null = no profile), passes
+        { "admin, opted in", "admin", Sub, true, true },
+        { "admin, access off", "admin", Sub, false, false },
+        { "admin, no profile", "admin", Sub, null, false },
+        { "not an admin", "user", Sub, true, false },
+        { "no role claim", null, Sub, true, false },
+        { "no sub", "admin", null, true, false },
+    };
+
+    [Theory]
+    [MemberData(nameof(AdminScopedCallers))]
+    public async Task Describe_GivesTheGatesOwnVerdict(string caller, string? role, string? sub, bool? optIn, bool passes)
+    {
+        if (optIn is null)
+        {
+            _users.Setup(u => u.GetUserIdAsync(Sub, It.IsAny<CancellationToken>())).ReturnsAsync((Guid?)null);
+        }
+        else
+        {
+            _access.Setup(a => a.IsEnabledAsync(ProfileId, It.IsAny<CancellationToken>())).ReturnsAsync(optIn.Value);
+        }
+
+        foreach (var scope in new[] { "civiti.admin.read", "civiti.admin.write" })
+        {
+            var gate = Gate(Token($"civiti.read {scope}", role, sub));
+            var call = scope == "civiti.admin.read" ? await gate.RequireAdminReadAsync() : await gate.RequireAdminWriteAsync();
+
+            var status = await gate.DescribeAsync();
+
+            status.Should().NotBeNull(caller);
+            status!.ToolsAvailable.Should().Be(passes, caller);
+            status.ToolsAvailable.Should().Be(call.Authorized, caller);
+            status.Reason.Should().Be(ReasonOf(call), caller);
+            status.Message.Should().Be(MessageOf(call), caller);
+        }
+    }
+
+    [Theory]
+    [InlineData("civiti.read civiti.write offline_access", "admin")]
+    [InlineData("civiti.read", "user")]
+    [InlineData("\tciviti.admin.read", "admin")]
+    public async Task Describe_SaysNothing_WithoutAnAdminScope(string scope, string role)
+    {
+        var status = await Gate(Token(scope, role)).DescribeAsync();
+
+        status.Should().BeNull();
+        _users.Verify(u => u.GetUserIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        _access.Verify(a => a.IsEnabledAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Fact]
+    public async Task Describe_SaysNothing_WhenAnonymous()
+    {
+        (await Gate(Anonymous).DescribeAsync()).Should().BeNull();
     }
 }

@@ -19,7 +19,9 @@ namespace Civiti.Mcp.Authorization;
 /// was already issued stays valid for up to 15 minutes, but every admin call re-reads the opt-in.
 /// </para>
 /// <para>
-/// Fails closed with the same <c>{ok: false, reason, message}</c> shape as the citizen gate.
+/// Fails closed with the same <c>{ok: false, reason, message}</c> shape as the citizen gate. Each
+/// message says what to do next; <c>missing_scope</c> and <c>mcp_admin_disabled</c> point to the
+/// civiti.ro page in <see cref="McpAdminContext.AdminAccessPageUrl"/>. Messages carry no user data.
 /// </para>
 /// </summary>
 public interface IMcpAdminContext
@@ -27,7 +29,21 @@ public interface IMcpAdminContext
     Task<CitizenAuthResult<AdminContext>> RequireAdminReadAsync(CancellationToken cancellationToken = default);
 
     Task<CitizenAuthResult<AdminContext>> RequireAdminWriteAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Runs the same checks for the <c>whoami</c> diagnostic, refusing nothing: whether an admin
+    /// tool call from this token would pass, and if not the reason and message it would get.
+    /// Returns null, without reading anything, when the token carries no admin scope, so a
+    /// citizen token learns nothing about the account's role or opt-in.
+    /// </summary>
+    Task<AdminGateStatus?> DescribeAsync(CancellationToken cancellationToken = default);
 }
+
+/// <summary>What <see cref="IMcpAdminContext.DescribeAsync"/> found.</summary>
+/// <param name="ToolsAvailable">True when an admin tool call for a scope the token has would pass.</param>
+/// <param name="Reason">The gate's refusal reason, or null when the tools are available.</param>
+/// <param name="Message">The gate's refusal message, word for word, or null.</param>
+public sealed record AdminGateStatus(bool ToolsAvailable, string? Reason, string? Message);
 
 /// <summary>An admin who passed <see cref="IMcpAdminContext"/>.</summary>
 /// <param name="SupabaseUserId">JWT <c>sub</c>; what <c>IAdminService</c> takes as the admin id.</param>

@@ -342,9 +342,9 @@ builder.Services.AddMcpServer()
     .WithTools<PublicAuthorityTools>(mcpSerializerOptions)
     .WithTools<PublicGamificationTools>(mcpSerializerOptions)
     .WithTools<PublicStaticDataTools>(mcpSerializerOptions)
-    // Diagnostic — exposed on both /mcp and /mcp/public. On the public mount it returns
-    // {authenticated: false}; on /mcp it dumps the validated principal so we can confirm
-    // the JWT round-trip end-to-end. Removal tracked in #116.
+    // Connection check — on every mount. On the public mount it returns {authenticated: false};
+    // signed in, the token's Civiti scopes and, only for an admin-scoped token, whether the admin
+    // tools are available and why not. No account identifiers (#116).
     .WithTools<WhoAmITools>(mcpSerializerOptions)
     // §2.1 citizen read tools — see Civiti.Mcp/docs/tool-inventory.md §2.1. Each tool calls
     // IMcpCitizenContext.RequireCitizenReadAsync (or ResolveCitizenAsync for tools needing the
