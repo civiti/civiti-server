@@ -6,8 +6,12 @@ namespace Civiti.Application.Services;
 /// </summary>
 public interface IMcpAdminAccessReader
 {
-    /// <summary>True only when an enabled row exists for this profile.</summary>
-    Task<bool> IsEnabledAsync(Guid userProfileId, CancellationToken cancellationToken = default);
+    /// <summary>
+    /// When access was last switched on, or null while it is off (no row, or switched off). The MCP
+    /// admin gate refuses an admin-scoped token issued before this time, so switching on ends every
+    /// admin connection made before it, its access tokens included.
+    /// </summary>
+    Task<DateTime?> EnabledSinceAsync(Guid userProfileId, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// True only when a live, non-deleted profile with this Supabase id has access switched on.
@@ -31,11 +35,12 @@ public interface IMcpAdminAccessService
     /// An admin may switch access on only for themselves, so nobody is opted in to agent-driven
     /// moderation by someone else. Any admin may switch anyone's access off: that is the
     /// kill-switch for a compromised or departing colleague. Switching off revokes every active
-    /// admin-scoped MCP session the target holds, in the same call. Switching on from off does
-    /// the same, before access is stored as on, so no admin grant approved while access was off
-    /// can refresh afterwards. Neither ends an access token already issued: it stays valid until it
-    /// expires, up to 15 minutes, and the MCP admin gate checks only this switch, so such a token
-    /// passes again once access is on.
+    /// admin-scoped MCP session the target holds, in the same call, and the MCP admin gate refuses
+    /// admin calls from the next one. Switching on from off revokes the same grants before access
+    /// is stored as on, and stamps the time: the gate then refuses any admin-scoped token issued
+    /// before it (<see cref="IMcpAdminAccessReader.EnabledSinceAsync"/>). So no connection made
+    /// before a switch-on, whether approved while access was off or before an earlier switch-off,
+    /// can call the admin tools afterwards. Switching on when it is already on changes nothing.
     /// </summary>
     Task<McpAdminAccessChange> SetAsync(
         string actorSupabaseUserId,

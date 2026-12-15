@@ -13,14 +13,18 @@ namespace Civiti.Mcp.Authorization;
 ///   <item>the token's role claim is <c>admin</c> (<c>not_admin</c>);</item>
 ///   <item>a live Civiti profile matches the <c>sub</c> (<c>user_profile_missing</c>);</item>
 ///   <item>that profile's MCP admin opt-in is on, read from the database on every call
-///         (<c>mcp_admin_disabled</c>).</item>
+///         (<c>mcp_admin_disabled</c>);</item>
+///   <item>the token has an issue time (<c>missing_issued_at</c>) no earlier than the moment the
+///         opt-in was last switched on (<c>connected_before_switch_on</c>).</item>
 /// </list>
-/// The last check is what makes switching access off take effect at once: an access token that
-/// was already issued stays valid for up to 15 minutes, but every admin call re-reads the opt-in.
+/// The last checks make switching access off, and on again, take effect at once: an access token
+/// that was already issued stays valid for up to 15 minutes, but every admin call re-reads the
+/// opt-in and when it was last switched on.
 /// </para>
 /// <para>
 /// Fails closed with the same <c>{ok: false, reason, message}</c> shape as the citizen gate. Each
-/// message says what to do next; <c>missing_scope</c> and <c>mcp_admin_disabled</c> point to the
+/// message says what to do next; <c>missing_scope</c>, <c>mcp_admin_disabled</c> and
+/// <c>connected_before_switch_on</c> point to the
 /// civiti.ro page in <see cref="McpAdminContext.AdminAccessPageUrl"/>. Messages carry no user data.
 /// </para>
 /// </summary>

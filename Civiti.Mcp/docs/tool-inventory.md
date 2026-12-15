@@ -165,10 +165,12 @@ Admin tools let an admin moderate the approval queue from an MCP client. Every o
 | The token's role claim is `admin`. | `not_admin` |
 | A live Civiti profile matches the `sub`. | `user_profile_missing` |
 | That admin's MCP admin access is switched on, read from the database on every call. | `mcp_admin_disabled` |
+| The token has an issue time (`iat`). | `missing_issued_at` |
+| The token was issued no earlier than the moment access was last switched on. | `connected_before_switch_on` |
 
-The last check is what makes switching access off immediate: an issued access token stays valid for up to 15 minutes, but every admin call re-reads the switch. See [`auth-design.md` §9](auth-design.md#9-admin-specific-hardening) for the switch and how sessions are revoked.
+The last checks make switching access off, and on again, take effect at once: an issued access token stays valid for up to 15 minutes, but every admin call re-reads the switch and when it was last switched on. See [`auth-design.md` §9](auth-design.md#9-admin-specific-hardening) for the switch and how sessions are revoked.
 
-Each refusal's `message` says what the person can do. The page named in two of them, [civiti.ro/admin/asistent-ai](https://civiti.ro/admin/asistent-ai), is pinned in `McpAdminContext.AdminAccessPageUrl`. No message carries user data.
+Each refusal's `message` says what the person can do. The page named in three of them, [civiti.ro/admin/asistent-ai](https://civiti.ro/admin/asistent-ai), is pinned in `McpAdminContext.AdminAccessPageUrl`. No message carries user data.
 
 | `reason` | `message` |
 | --- | --- |

@@ -30,8 +30,8 @@ namespace Civiti.Infrastructure.Services.McpAdmin;
 /// This stops refreshes only. An access token that was already issued stays valid until it
 /// expires, up to 15 minutes, because Civiti.Mcp validates tokens without asking Civiti.Auth. The
 /// cut-off that takes effect at once is the admin gate in Civiti.Mcp, which reads the opt-in from
-/// the database on every call. The same goes the other way: after a switch-on from off, such a
-/// token passes the gate again until it expires.
+/// the database on every call: it refuses admin calls while access is off, and after a switch-on
+/// it refuses any admin-scoped token issued before that switch-on.
 /// </para>
 /// </summary>
 public sealed class McpAdminSessionRevoker(

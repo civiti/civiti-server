@@ -115,7 +115,15 @@ public class McpAdminAccessTests : IDisposable
         await ctx.SaveChangesAsync();
     }
 
-    private async Task<UserProfile> SeedUserAsync(bool? access = null, bool deleted = false)
+    private static readonly DateTime LongAgo = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
+    private async Task<DateTime?> StoredUpdatedAtAsync(Guid userProfileId)
+    {
+        using var ctx = _dbFactory.CreateContext();
+        return (await ctx.McpAdminAccess.AsNoTracking().FirstOrDefaultAsync(a => a.UserProfileId == userProfileId))?.UpdatedAt;
+    }
+
+    private async Task<UserProfile> SeedUserAsync(bool? access = null, bool deleted = false, DateTime? updatedAt = null)
     {
         var user = TestDataBuilder.CreateUser();
         user.IsDeleted = deleted;
@@ -123,7 +131,7 @@ public class McpAdminAccessTests : IDisposable
         ctx.UserProfiles.Add(user);
         if (access is not null)
         {
-            ctx.McpAdminAccess.Add(new McpAdminAccess { UserProfileId = user.Id, Enabled = access.Value, UpdatedAt = DateTime.UtcNow });
+            ctx.McpAdminAccess.Add(new McpAdminAccess { UserProfileId = user.Id, Enabled = access.Value, UpdatedAt = updatedAt ?? DateTime.UtcNow });
         }
         await ctx.SaveChangesAsync();
         return user;
@@ -162,7 +170,7 @@ public class McpAdminAccessTests : IDisposable
 
         change.Should().Be(new McpAdminAccessChange(McpAdminAccessChangeOutcome.Success, true, 0, 0));
         (await Service().GetAsync(admin.SupabaseUserId)).Should().BeTrue();
-        (await new McpAdminAccessReader(_dbFactory.CreateContext()).IsEnabledAsync(admin.Id)).Should().BeTrue();
+        (await new McpAdminAccessReader(_dbFactory.CreateContext()).EnabledSinceAsync(admin.Id)).Should().NotBeNull();
     }
 
     [Fact]
@@ -193,7 +201,7 @@ public class McpAdminAccessTests : IDisposable
     {
         var admin = await SeedUserAsync();
 
-        (await new McpAdminAccessReader(_dbFactory.CreateContext()).IsEnabledAsync(admin.Id)).Should().BeFalse();
+        (await new McpAdminAccessReader(_dbFactory.CreateContext()).EnabledSinceAsync(admin.Id)).Should().BeNull();
     }
 
     // ── Kill-switch ──
@@ -250,6 +258,43 @@ public class McpAdminAccessTests : IDisposable
         (await ReloadAsync(session)).RevokedReason.Should().Be(McpAdminSessionRevoker.AdminAccessEnabledResetReason);
         (await ReloadAsync(citizenSession)).RevokedAt.Should().BeNull();
         (await StoredAccessAsync(admin.Id)).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(false)]
+    public async Task SwitchingOn_FromOff_StampsTheSwitchOnTime_WhichTheReaderReturns(bool? access)
+    {
+        // The MCP gate refuses admin tokens issued before this time, so it must move on every
+        // switch-on from off.
+        var admin = await SeedUserAsync(access, updatedAt: LongAgo);
+        var before = DateTime.UtcNow.AddSeconds(-1);
+
+        await Service().SetAsync(admin.SupabaseUserId, admin.SupabaseUserId, enabled: true);
+
+        var stamped = await StoredUpdatedAtAsync(admin.Id);
+        stamped.Should().BeAfter(before);
+        (await new McpAdminAccessReader(_dbFactory.CreateContext()).EnabledSinceAsync(admin.Id)).Should().Be(stamped);
+    }
+
+    [Fact]
+    public async Task SwitchingOn_WhenAlreadyOn_KeepsTheSwitchOnTime()
+    {
+        // Rewriting it would make the gate refuse the admin's live connections.
+        var admin = await SeedUserAsync(access: true, updatedAt: LongAgo);
+
+        await Service().SetAsync(admin.SupabaseUserId, admin.SupabaseUserId, enabled: true);
+
+        (await StoredUpdatedAtAsync(admin.Id)).Should().Be(LongAgo);
+        (await new McpAdminAccessReader(_dbFactory.CreateContext()).EnabledSinceAsync(admin.Id)).Should().Be(LongAgo);
+    }
+
+    [Fact]
+    public async Task WhileAccessIsOff_TheReaderReturnsNoSwitchOnTime()
+    {
+        var admin = await SeedUserAsync(access: false, updatedAt: LongAgo);
+
+        (await new McpAdminAccessReader(_dbFactory.CreateContext()).EnabledSinceAsync(admin.Id)).Should().BeNull();
     }
 
     [Fact]

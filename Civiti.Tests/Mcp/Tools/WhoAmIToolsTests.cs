@@ -26,13 +26,15 @@ public class WhoAmIToolsTests
     private static readonly Guid ProfileId = Guid.NewGuid();
     private static readonly JsonSerializerOptions Options = UntrustedAwareSerializerOptions.Build();
 
+    private static readonly DateTime SwitchedOnAt = new(2026, 12, 15, 10, 0, 0, DateTimeKind.Utc);
+
     private readonly Mock<IUserService> _users = new();
     private readonly Mock<IMcpAdminAccessReader> _access = new();
 
     public WhoAmIToolsTests()
     {
         _users.Setup(u => u.GetUserIdAsync(Sub, It.IsAny<CancellationToken>())).ReturnsAsync(ProfileId);
-        _access.Setup(a => a.IsEnabledAsync(ProfileId, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+        _access.Setup(a => a.EnabledSinceAsync(ProfileId, It.IsAny<CancellationToken>())).ReturnsAsync(SwitchedOnAt);
     }
 
     /// <summary>Calls whoami as the MCP server would, with the real admin gate, and returns its JSON.</summary>
@@ -48,7 +50,8 @@ public class WhoAmIToolsTests
     }
 
     /// <summary>A validated token as OpenIddict.Validation surfaces it: the RFC 9068 claims plus the private scope claims.</summary>
-    private static ClaimsPrincipal Token(string scope, string? role = "admin", string? clientId = "claude-ai-admin")
+    private static ClaimsPrincipal Token(
+        string scope, string? role = "admin", string? clientId = "claude-ai-admin", DateTimeOffset? issuedAt = null)
     {
         var claims = new List<Claim>
         {
@@ -61,7 +64,9 @@ public class WhoAmIToolsTests
             .Select(s => new Claim(OpenIddictConstants.Claims.Private.Scope, s)));
         if (role is not null) claims.Add(new Claim(OpenIddictConstants.Claims.Role, role));
         if (clientId is not null) claims.Add(new Claim(OpenIddictConstants.Claims.ClientId, clientId));
-        return new ClaimsPrincipal(new ClaimsIdentity(claims, authenticationType: "Bearer"));
+        var principal = new ClaimsPrincipal(new ClaimsIdentity(claims, authenticationType: "Bearer"));
+        // OpenIddict validation maps the JWT's iat to this private claim.
+        return principal.SetCreationDate(issuedAt ?? new DateTimeOffset(SwitchedOnAt).AddMinutes(5));
     }
 
     private static string[] Scopes(JsonElement json) =>
@@ -88,7 +93,7 @@ public class WhoAmIToolsTests
         Scopes(json).Should().Equal("civiti.read", "civiti.write", "offline_access");
         json.TryGetProperty("admin", out _).Should().BeFalse("a token without an admin scope learns nothing about the account's role");
         _users.Verify(u => u.GetUserIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
-        _access.Verify(a => a.IsEnabledAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+        _access.Verify(a => a.EnabledSinceAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]
@@ -115,7 +120,7 @@ public class WhoAmIToolsTests
     [Fact]
     public async Task AnAdminToken_WithAccessOff_GetsTheGatesReasonAndMessage()
     {
-        _access.Setup(a => a.IsEnabledAsync(ProfileId, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        _access.Setup(a => a.EnabledSinceAsync(ProfileId, It.IsAny<CancellationToken>())).ReturnsAsync((DateTime?)null);
 
         var admin = (await WhoAmIAsync(Token("civiti.read civiti.admin.read civiti.admin.write"))).GetProperty("admin");
 
@@ -125,6 +130,18 @@ public class WhoAmIToolsTests
             "MCP admin access is switched off for this account. The account's owner can switch it on at "
             + "https://civiti.ro/admin/asistent-ai (civiti.ro → Admin → Asistent AI), then connect the admin connector again. "
             + "It can't be switched on from here.");
+    }
+
+    [Fact]
+    public async Task AnAdminToken_FromBeforeTheLastSwitchOn_GetsTheGatesReason()
+    {
+        var token = Token("civiti.read civiti.admin.read", issuedAt: new DateTimeOffset(SwitchedOnAt).AddMinutes(-1));
+
+        var admin = (await WhoAmIAsync(token)).GetProperty("admin");
+
+        admin.GetProperty("toolsAvailable").GetBoolean().Should().BeFalse();
+        admin.GetProperty("reason").GetString().Should().Be("connected_before_switch_on");
+        admin.GetProperty("message").GetString().Should().StartWith("This admin connection was made before MCP admin access was last switched on");
     }
 
     [Fact]
@@ -149,7 +166,7 @@ public class WhoAmIToolsTests
     [InlineData("civiti.read civiti.admin.read civiti.admin.write")]
     public async Task ReturnsNoAccountIdentifiers(string scope)
     {
-        _access.Setup(a => a.IsEnabledAsync(ProfileId, It.IsAny<CancellationToken>())).ReturnsAsync(false);
+        _access.Setup(a => a.EnabledSinceAsync(ProfileId, It.IsAny<CancellationToken>())).ReturnsAsync((DateTime?)null);
 
         var json = await WhoAmIAsync(Token(scope));
 

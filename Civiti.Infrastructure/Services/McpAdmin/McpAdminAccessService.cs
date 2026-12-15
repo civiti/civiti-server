@@ -9,10 +9,12 @@ namespace Civiti.Infrastructure.Services.McpAdmin;
 /// <inheritdoc />
 public sealed class McpAdminAccessReader(CivitiDbContext context) : IMcpAdminAccessReader
 {
-    public Task<bool> IsEnabledAsync(Guid userProfileId, CancellationToken cancellationToken = default) =>
+    public Task<DateTime?> EnabledSinceAsync(Guid userProfileId, CancellationToken cancellationToken = default) =>
         context.McpAdminAccess
             .AsNoTracking()
-            .AnyAsync(a => a.UserProfileId == userProfileId && a.Enabled, cancellationToken);
+            .Where(a => a.UserProfileId == userProfileId && a.Enabled)
+            .Select(a => (DateTime?)a.UpdatedAt)
+            .FirstOrDefaultAsync(cancellationToken);
 
     public Task<bool> IsEnabledForSupabaseUserAsync(string supabaseUserId, CancellationToken cancellationToken = default) =>
         McpAdminAccessQueries.OptedInSupabaseUserIds(context).AnyAsync(id => id == supabaseUserId, cancellationToken);
@@ -65,21 +67,25 @@ public sealed class McpAdminAccessService(
         McpRevocation revoked;
         if (enabled)
         {
-            // Here the actor is the target. Switching on from off first closes every admin grant
-            // the user holds. A grant approved while access was off, for example from an /authorize
-            // link someone else started and forwarded, must not keep refreshing once access is
-            // switched on: the sweep spares everyone who is opted in, so it would never revoke
-            // it. This stops refreshes only; an access token already issued under such a grant
-            // passes the gate until it expires, up to 15 minutes (see McpAdminSessionRevoker).
-            // The revoke runs before the write, so if it fails nothing is stored and access
-            // stays off. Switching on when access is already on revokes nothing, so a repeated
-            // call doesn't end the admin's live sessions.
+            // Here the actor is the target. Switching on from off is a full reset of the user's
+            // admin connections. A grant approved while access was off, for example from an
+            // /authorize link someone else started and forwarded, or one approved before an earlier
+            // switch-off, must not work once access is on:
+            // - its refresh tokens: revoked here, because the sweep spares everyone who is opted in;
+            // - its access tokens: the write stamps UpdatedAt, and the MCP admin gate refuses any
+            //   admin-scoped token issued before that time (McpAdminContext).
+            // The revoke runs before the write, so if it fails nothing is stored and access stays
+            // off. Switching on when access is already on writes nothing: it revokes nothing and
+            // keeps UpdatedAt, so a repeated call doesn't end the admin's live connections. If a
+            // switch-off lands between the read and here, it wins, which fails safe.
             bool alreadyOn = await McpAdminAccessQueries.OptedInSupabaseUserIds(context)
                 .AnyAsync(id => id == targetSupabaseUserId, cancellationToken);
-            revoked = alreadyOn
-                ? new McpRevocation(0, 0)
-                : await revoker.RevokeForUserAsync(targetSupabaseUserId, McpAdminSessionRevoker.AdminAccessEnabledResetReason, cancellationToken);
+            if (alreadyOn)
+            {
+                return new McpAdminAccessChange(McpAdminAccessChangeOutcome.Success, true, 0, 0);
+            }
 
+            revoked = await revoker.RevokeForUserAsync(targetSupabaseUserId, McpAdminSessionRevoker.AdminAccessEnabledResetReason, cancellationToken);
             await WriteAsync(targetId.Value, enabled, actorId.Value, cancellationToken);
         }
         else

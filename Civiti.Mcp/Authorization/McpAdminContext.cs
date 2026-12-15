@@ -33,6 +33,11 @@ public sealed class McpAdminContext(
     private const string NotAdminMessage = "Admin tools are for Civiti admins only, and this account isn't one.";
     private const string ProfileMissingMessage =
         "No active Civiti profile is linked to this account, so the admin tools aren't available.";
+    private const string MissingIssuedAtMessage = "Bearer token has no issue time.";
+    private const string ConnectedBeforeSwitchOnMessage =
+        "This admin connection was made before MCP admin access was last switched on, so it can't use "
+        + "the admin tools. Disconnect the Civiti admin connector and connect it again; the steps are at "
+        + AdminAccessPage + ".";
     private const string AccessOffMessage =
         "MCP admin access is switched off for this account. The account's owner can switch it on at "
         + AdminAccessPage + ", then connect the admin connector again. It can't be switched on from here.";
@@ -129,13 +134,38 @@ public sealed class McpAdminContext(
             return Evaluation.Refused("user_profile_missing", ProfileMissingMessage);
         }
 
-        if (!await accessReader.IsEnabledAsync(internalId.Value, cancellationToken))
+        DateTime? enabledSince = await accessReader.EnabledSinceAsync(internalId.Value, cancellationToken);
+        if (enabledSince is null)
         {
             if (isToolCall)
             {
                 logger.LogWarning("MCP admin call refused: admin {Sub} has not enabled MCP admin access", sub);
             }
             return Evaluation.Refused("mcp_admin_disabled", AccessOffMessage);
+        }
+
+        // Switching access on is a full reset: a token issued before the latest switch-on belongs to
+        // a connection made while access was off, or before an earlier switch-off, and both must
+        // stay closed. Switch-on revokes their refresh tokens; this ends their access tokens, which
+        // would otherwise stay valid until they expire (up to 15 minutes). iat has whole-second
+        // precision, so a token from the same second as the switch-on is refused too; nobody can
+        // switch on and finish connecting within a second. iat comes from Civiti.Auth's clock and
+        // the stored time from Civiti.Api's, both NTP-synced hosts, so any skew is far smaller
+        // than the time an admin needs to connect after switching on.
+        DateTimeOffset? issuedAt = user.GetCreationDate();
+        if (issuedAt is null)
+        {
+            return Evaluation.Refused("missing_issued_at", MissingIssuedAtMessage);
+        }
+
+        if (issuedAt.Value < new DateTimeOffset(DateTime.SpecifyKind(enabledSince.Value, DateTimeKind.Utc)))
+        {
+            if (isToolCall)
+            {
+                logger.LogWarning("MCP admin call refused: admin {Sub} (client {ClientId}) used a token issued before MCP admin access was last switched on",
+                    sub, ClientIdOf(user));
+            }
+            return Evaluation.Refused("connected_before_switch_on", ConnectedBeforeSwitchOnMessage);
         }
 
         return new Evaluation(new AdminContext(sub, internalId.Value, ClientIdOf(user)), null, null);
