@@ -5,6 +5,8 @@ using Civiti.Auth.Authentication;
 using Civiti.Auth.Endpoints;
 using Civiti.Auth.Pages;
 using Civiti.Domain.Entities;
+using Civiti.Infrastructure.Data;
+using Civiti.Infrastructure.Services.McpAdmin;
 using Civiti.Tests.Helpers;
 using FluentAssertions;
 using Microsoft.AspNetCore.Authentication;
@@ -13,6 +15,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.RazorPages;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Net.Http.Headers;
@@ -115,8 +118,67 @@ public sealed class FreshApprovalFlowTests : IDisposable
         var context = AuthorizeContext(request, cookieHeader, role, path);
         await using var db = _db.CreateContext();
         var result = await AuthorizeEndpoint.HandleAsync(
-            context, _filter, _consentProtector, _approvalProtector, db, NullLoggerFactory.Instance, CancellationToken.None);
+            context, _filter, _consentProtector, _approvalProtector, db, new McpAdminAccessReader(db),
+            NullLoggerFactory.Instance, CancellationToken.None);
         return (result, context);
+    }
+
+    /// <summary>The consent page model, wired like Civiti.Auth wires it, over <paramref name="db"/>.</summary>
+    private ConsentModel Consent(HttpContext context, CivitiDbContext db, string? nonce = null) =>
+        new(_manager.Object, _filter, _consentProtector, _approvalProtector, db, new McpAdminAccessReader(db),
+            NullLogger<ConsentModel>.Instance)
+        {
+            PageContext = new PageContext { HttpContext = context },
+            Nonce = nonce
+        };
+
+    /// <summary>A request to /Consent from the signed-in admin, carrying <paramref name="consentCookie"/>.</summary>
+    private static HttpContext ConsentRequest(string consentCookie)
+    {
+        var context = new DefaultHttpContext
+        {
+            User = SessionUser(),
+            // Deny signs the user out of the cookie session.
+            RequestServices = new ServiceCollection()
+                .AddSingleton(new Mock<IAuthenticationService>().Object)
+                .BuildServiceProvider()
+        };
+        context.Request.Headers.Cookie = consentCookie;
+        return context;
+    }
+
+    private ConsentContext ReadConsentCookie(string consentCookie) =>
+        _consentProtector.Unprotect(Uri.UnescapeDataString(consentCookie.Split('=', 2)[1]))!;
+
+    /// <summary>
+    /// Gives the admin a Civiti profile and sets their MCP admin access: on, off, or no row at
+    /// all (null). Admin codes are issued only while it is on.
+    /// </summary>
+    private async Task SetAdminAccessAsync(bool? enabled)
+    {
+        await using var db = _db.CreateContext();
+        var profile = await db.UserProfiles.FirstOrDefaultAsync(u => u.SupabaseUserId == AdminSub);
+        if (profile is null)
+        {
+            profile = TestDataBuilder.CreateUser(supabaseUserId: AdminSub);
+            db.UserProfiles.Add(profile);
+        }
+
+        var row = await db.McpAdminAccess.FirstOrDefaultAsync(a => a.UserProfileId == profile.Id);
+        if (enabled is null)
+        {
+            if (row is not null) db.McpAdminAccess.Remove(row);
+        }
+        else if (row is null)
+        {
+            db.McpAdminAccess.Add(new McpAdminAccess { UserProfileId = profile.Id, Enabled = enabled.Value, UpdatedAt = DateTime.UtcNow });
+        }
+        else
+        {
+            row.Enabled = enabled.Value;
+        }
+
+        await db.SaveChangesAsync();
     }
 
     /// <summary>The Set-Cookie value (name=value) for <paramref name="name"/>, or null.</summary>
@@ -133,16 +195,11 @@ public sealed class FreshApprovalFlowTests : IDisposable
     /// <summary>Approves the consent context in <paramref name="consentCookie"/>, as the Approve button does.</summary>
     private async Task<HttpContext> ApproveAsync(string consentCookie)
     {
-        var context = new DefaultHttpContext { User = SessionUser() };
-        context.Request.Headers.Cookie = consentCookie;
-        var ctx = _consentProtector.Unprotect(Uri.UnescapeDataString(consentCookie.Split('=', 2)[1]))!;
+        var context = ConsentRequest(consentCookie);
+        var ctx = ReadConsentCookie(consentCookie);
 
         await using var db = _db.CreateContext();
-        var model = new ConsentModel(null!, _filter, _consentProtector, _approvalProtector, db, NullLogger<ConsentModel>.Instance)
-        {
-            PageContext = new PageContext { HttpContext = context },
-            Nonce = ctx.Nonce
-        };
+        var model = Consent(context, db, ctx.Nonce);
 
         var result = await model.OnPostAsync(CancellationToken.None);
         result.Should().BeOfType<LocalRedirectResult>().Which.Url.Should().Be(ctx.AuthorizeUrl);
@@ -228,6 +285,7 @@ public sealed class FreshApprovalFlowTests : IDisposable
     [Fact]
     public async Task ApprovingOnConsent_IssuesTheAdminCode_ForThatRequestOnly_AndOnlyOnce()
     {
+        await SetAdminAccessAsync(true);
         var request = Request("admin-state", "admin-challenge", string.Join(' ', AllFour));
 
         // 1. /authorize → /Consent, with the consent context cookie.
@@ -261,6 +319,7 @@ public sealed class FreshApprovalFlowTests : IDisposable
     [InlineData("admin-state", "other-challenge")]   // another flow's PKCE challenge
     public async Task AnApproval_DoesNotCoverADifferentRequest(string state, string challenge)
     {
+        await SetAdminAccessAsync(true);
         var approved = Request("admin-state", "admin-challenge", string.Join(' ', AllFour));
         var (first, firstContext) = await AuthorizeAsync(approved);
         ShouldGoToConsent(first);
@@ -369,13 +428,9 @@ public sealed class FreshApprovalFlowTests : IDisposable
         var (first, firstContext) = await AuthorizeAsync(Request("s", "c", string.Join(' ', AllFour), DcrClientId));
         ShouldGoToConsent(first);
 
-        var context = new DefaultHttpContext { User = SessionUser() };
-        context.Request.Headers.Cookie = SetCookie(firstContext, AuthEndpointConstants.ConsentContextCookie)!;
+        var context = ConsentRequest(SetCookie(firstContext, AuthEndpointConstants.ConsentContextCookie)!);
         await using var db = _db.CreateContext();
-        var model = new ConsentModel(_manager.Object, _filter, _consentProtector, _approvalProtector, db, NullLogger<ConsentModel>.Instance)
-        {
-            PageContext = new PageContext { HttpContext = context }
-        };
+        var model = Consent(context, db);
 
         (await model.OnGetAsync(CancellationToken.None)).Should().BeOfType<PageResult>();
 
@@ -395,5 +450,186 @@ public sealed class FreshApprovalFlowTests : IDisposable
         var ctx = _consentProtector.Unprotect(Uri.UnescapeDataString(
             SetCookie(firstContext, AuthEndpointConstants.ConsentContextCookie)!.Split('=', 2)[1]))!;
         ctx.AuthorizeUrl.Should().StartWith(AuthEndpointConstants.AuthorizePath + "?");
+    }
+
+    // ── MCP admin access switched off ─────────────────────────────────────────────────
+    //
+    // A forwarded admin-connector link approved while access is off, followed by switching it on,
+    // must not leave a working admin grant (auth-design.md §9). /authorize refuses the code; the
+    // consent page explains why and stays blocked for that request.
+
+    /// <summary>A FreshApproval for this admin and this request, as Approve would have set it.</summary>
+    private string ForgedApproval(string state, string challenge, params string[] scopes) =>
+        $"{AuthEndpointConstants.FreshApprovalCookie}=" + Uri.EscapeDataString(_approvalProtector.Protect(
+            new FreshApproval(AdminSub, ClientId, Callback, state, challenge, scopes, DateTimeOffset.UtcNow.ToUnixTimeSeconds())));
+
+    private async Task<string> ConsentCookieForAsync(OpenIddictRequest request)
+    {
+        var (result, context) = await AuthorizeAsync(request);
+        ShouldGoToConsent(result);
+        return SetCookie(context, AuthEndpointConstants.ConsentContextCookie)!;
+    }
+
+    private async Task<(ConsentModel Model, IActionResult Result, HttpContext Context)> GetConsentAsync(string consentCookie)
+    {
+        var context = ConsentRequest(consentCookie);
+        await using var db = _db.CreateContext();
+        var model = Consent(context, db);
+        var result = await model.OnGetAsync(CancellationToken.None);
+        return (model, result, context);
+    }
+
+    private async Task<(IActionResult Result, HttpContext Context)> PostConsentAsync(string consentCookie, bool deny = false)
+    {
+        var context = ConsentRequest(consentCookie);
+        await using var db = _db.CreateContext();
+        var model = Consent(context, db, ReadConsentCookie(consentCookie).Nonce);
+        var result = deny
+            ? await model.OnPostDenyAsync(CancellationToken.None)
+            : await model.OnPostAsync(CancellationToken.None);
+        return (result, context);
+    }
+
+    private async Task<int> StoredPreferencesAsync()
+    {
+        await using var db = _db.CreateContext();
+        return await db.McpUserClientPreferences.CountAsync();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(false)]
+    public async Task Authorize_RefusesAnAdminCode_WhileAccessIsOff_EvenWithAFreshApproval(bool? access)
+    {
+        // Approved while access was on, then switched off before the redirect back: the last
+        // check before SignIn is what stops it.
+        await SetAdminAccessAsync(access);
+        var request = Request("admin-state", "admin-challenge", string.Join(' ', AllFour));
+
+        var (result, context) = await AuthorizeAsync(request, ForgedApproval("admin-state", "admin-challenge", AllFour));
+
+        var forbid = result.Should().BeOfType<ForbidHttpResult>().Subject;
+        forbid.AuthenticationSchemes.Should().Equal(OpenIddictServerAspNetCoreDefaults.AuthenticationScheme);
+        forbid.Properties!.Items[OpenIddictServerAspNetCoreConstants.Properties.Error].Should().Be(OpenIddictConstants.Errors.AccessDenied);
+        forbid.Properties.Items[OpenIddictServerAspNetCoreConstants.Properties.ErrorDescription]
+            .Should().Be("MCP admin access is switched off for this account.");
+        DeletesCookie(context, AuthEndpointConstants.FreshApprovalCookie).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Authorize_IssuesTheAdminCode_WhileAccessIsOn()
+    {
+        await SetAdminAccessAsync(true);
+        var request = Request("admin-state", "admin-challenge", string.Join(' ', AllFour));
+
+        var (result, _) = await AuthorizeAsync(request, ForgedApproval("admin-state", "admin-challenge", AllFour));
+
+        ShouldIssueCode(result, AllFour);
+    }
+
+    [Fact]
+    public async Task Authorize_IssuesCitizenCodes_WhileAccessIsOff()
+    {
+        await SetAdminAccessAsync(false);
+        var request = Request("s", "c", "civiti.read civiti.write");
+
+        var (result, _) = await AuthorizeAsync(request, ForgedApproval("s", "c", "civiti.read", "civiti.write"));
+
+        ShouldIssueCode(result, "civiti.read", "civiti.write");
+    }
+
+    [Fact]
+    public async Task Consent_ShowsTheNormalPage_WhileAccessIsOn()
+    {
+        await SetAdminAccessAsync(true);
+        var cookie = await ConsentCookieForAsync(Request("s", "c", string.Join(' ', AllFour)));
+
+        var (model, result, _) = await GetConsentAsync(cookie);
+
+        result.Should().BeOfType<PageResult>();
+        model.AdminAccessBlocked.Should().BeFalse();
+        model.Scopes.Select(s => s.Name).Should().BeEquivalentTo(AllFour);
+        model.GrantsAdminScopes.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(false)]
+    public async Task Consent_IsBlocked_WhileAccessIsOff_AndMarksTheContext(bool? access)
+    {
+        await SetAdminAccessAsync(access);
+        var cookie = await ConsentCookieForAsync(Request("s", "c", string.Join(' ', AllFour)));
+        var before = ReadConsentCookie(cookie);
+
+        var (model, result, context) = await GetConsentAsync(cookie);
+
+        result.Should().BeOfType<PageResult>();
+        model.AdminAccessBlocked.Should().BeTrue();
+        model.Scopes.Should().BeEmpty("the blocked page lists no permissions");
+        model.Nonce.Should().Be(before.Nonce);
+
+        var rewritten = SetCookie(context, AuthEndpointConstants.ConsentContextCookie);
+        rewritten.Should().NotBeNull();
+        ReadConsentCookie(rewritten!).Should().BeEquivalentTo(before with { AdminAccessBlocked = true },
+            "only the flag changes: same request, same nonce, same mint time");
+        context.Response.Headers.SetCookie.ToString().Should().Contain("path=/Consent")
+            .And.Contain("httponly").And.Contain("samesite=lax");
+    }
+
+    [Fact]
+    public async Task Consent_ApproveWhileAccessIsOff_StoresNothingAndIssuesNothing()
+    {
+        await SetAdminAccessAsync(false);
+        var request = Request("s", "c", string.Join(' ', AllFour));
+        var cookie = await ConsentCookieForAsync(request);
+
+        // Approve posted straight away, without the GET that would have shown the block.
+        var (result, context) = await PostConsentAsync(cookie);
+
+        result.Should().BeOfType<RedirectToPageResult>();
+        (await StoredPreferencesAsync()).Should().Be(0);
+        SetCookie(context, AuthEndpointConstants.FreshApprovalCookie).Should().BeNull();
+        DeletesCookie(context, AuthEndpointConstants.ConsentContextCookie).Should().BeFalse("Deny still needs the context");
+        ReadConsentCookie(SetCookie(context, AuthEndpointConstants.ConsentContextCookie)!).AdminAccessBlocked.Should().BeTrue();
+        ShouldGoToConsent((await AuthorizeAsync(request)).Result);
+    }
+
+    [Fact]
+    public async Task Consent_StaysBlockedForThatRequest_AfterAccessIsSwitchedOn()
+    {
+        await SetAdminAccessAsync(false);
+        var request = Request("forwarded-state", "forwarded-challenge", string.Join(' ', AllFour));
+        var (_, _, firstGet) = await GetConsentAsync(await ConsentCookieForAsync(request));
+        var blocked = SetCookie(firstGet, AuthEndpointConstants.ConsentContextCookie)!;
+
+        // The admin switches access on in another tab, then reloads and approves this page.
+        await SetAdminAccessAsync(true);
+
+        var (model, _, _) = await GetConsentAsync(blocked);
+        model.AdminAccessBlocked.Should().BeTrue();
+        model.Scopes.Should().BeEmpty();
+
+        var (approve, approveContext) = await PostConsentAsync(blocked);
+        approve.Should().BeOfType<RedirectToPageResult>();
+        (await StoredPreferencesAsync()).Should().Be(0);
+        SetCookie(approveContext, AuthEndpointConstants.FreshApprovalCookie).Should().BeNull();
+        ShouldGoToConsent((await AuthorizeAsync(request)).Result);
+    }
+
+    [Fact]
+    public async Task Consent_DenyOnTheBlockedPage_ReturnsAccessDeniedToTheClient()
+    {
+        _manager.Setup(m => m.ValidateRedirectUriAsync(It.IsAny<object>(), Callback, It.IsAny<CancellationToken>()))
+            .Returns(new ValueTask<bool>(true));
+        await SetAdminAccessAsync(false);
+        var (_, _, get) = await GetConsentAsync(await ConsentCookieForAsync(Request("s", "c", string.Join(' ', AllFour))));
+        var blocked = SetCookie(get, AuthEndpointConstants.ConsentContextCookie)!;
+
+        var (result, context) = await PostConsentAsync(blocked, deny: true);
+
+        result.Should().BeOfType<RedirectResult>().Which.Url
+            .Should().Be($"{Callback}?error=access_denied&error_description=The+user+denied+the+request&state=s");
+        DeletesCookie(context, AuthEndpointConstants.ConsentContextCookie).Should().BeTrue();
+        (await StoredPreferencesAsync()).Should().Be(0);
     }
 }

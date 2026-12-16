@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Civiti.Application.Services;
 using Civiti.Auth.Authentication;
 using Civiti.Auth.Endpoints;
 using Civiti.Domain.Entities;
@@ -34,6 +35,14 @@ namespace Civiti.Auth.Pages;
 /// requires a <c>RememberedAt</c> column + cleanup sweep tied to cookie expiry — that's
 /// v1b.4(b) work, blocked on the not-yet-built Connected AI Assistants UI which would let
 /// users see and revoke remembered grants.
+///
+/// <b>Blocked state.</b> When the grant would include an admin scope and the user's MCP admin
+/// access is switched off, the page shows only that access is off and a button that runs Deny.
+/// The context cookie is written again with <see cref="ConsentContext.AdminAccessBlocked"/> set,
+/// so this request stays blocked for every later render and Approve, even if access is switched
+/// on meanwhile: the admin starts again from their own Claude instead. Approve on a blocked
+/// context stores nothing and sets no <see cref="FreshApproval"/>. <c>/authorize</c> refuses such
+/// a code on its own as well; this page only makes the refusal understandable.
 /// </summary>
 public sealed class ConsentModel(
     IOpenIddictApplicationManager applicationManager,
@@ -41,6 +50,7 @@ public sealed class ConsentModel(
     ConsentContextProtector consentContextProtector,
     FreshApprovalProtector freshApprovalProtector,
     CivitiDbContext dbContext,
+    IMcpAdminAccessReader adminAccessReader,
     ILogger<ConsentModel> logger) : PageModel
 {
     public string ClientId { get; set; } = string.Empty;
@@ -52,6 +62,12 @@ public sealed class ConsentModel(
     public IReadOnlyList<ScopeDescriptor> Scopes { get; set; } = [];
 
     public IReadOnlyList<string> StrippedScopes { get; set; } = [];
+
+    /// <summary>
+    /// True when this request asks for an admin scope while the user's MCP admin access is off.
+    /// The page then shows the blocked notice instead of the scopes and the Approve button.
+    /// </summary>
+    public bool AdminAccessBlocked { get; set; }
 
     /// <summary>True when the approved token would carry an admin scope.</summary>
     public bool GrantsAdminScopes => FreshApproval.IncludesAdminScope(Scopes.Select(s => s.Name));
@@ -97,6 +113,12 @@ public sealed class ConsentModel(
         IsTrusted = properties.TryGetValue("civiti.is_allow_listed", out var trustElement)
                     && trustElement.ValueKind == System.Text.Json.JsonValueKind.True;
 
+        if (ctx.AdminAccessBlocked)
+        {
+            AdminAccessBlocked = true;
+            return Page();
+        }
+
         // The ctx already carries the post-filter scope set, but re-running the filter is
         // defence-in-depth: a role change or allow-list edit during the 10-min cookie window
         // would otherwise let a user about-to-be-demoted see admin scopes on the consent screen.
@@ -111,6 +133,12 @@ public sealed class ConsentModel(
             .Concat(filterResult.Stripped.Where(s => FreshApproval.IncludesAdminScope([s])))
             .Distinct(StringComparer.Ordinal)
             .ToList();
+
+        if (await AdminAccessIsOffForAsync(filterResult.Allowed, cancellationToken))
+        {
+            Block(ctx);
+        }
+
         return Page();
     }
 
@@ -130,6 +158,14 @@ public sealed class ConsentModel(
             // client than the one shown.
             logger.LogWarning("Consent POST: nonce mismatch (cookie minted a fresh flow during render); refusing");
             return BadRequest("This consent form is stale. Restart the OAuth flow.");
+        }
+
+        // A blocked context stays blocked, even if access was switched on since: nothing is
+        // stored and no FreshApproval is set. Back to the page, which shows the blocked notice.
+        if (ctx.AdminAccessBlocked)
+        {
+            logger.LogWarning("Consent POST: approve on a blocked admin request for client {ClientId}; nothing approved", ctx.ClientId);
+            return RedirectToPage();
         }
 
         var supabaseUserId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
@@ -158,6 +194,14 @@ public sealed class ConsentModel(
         var grantedScopes = filterResult.Allowed
             .Distinct(StringComparer.Ordinal)
             .ToList();
+
+        // Access may have been switched off since the page rendered, or the page may not have
+        // rendered at all (a POST straight to /Consent). Same block as the GET, before any write.
+        if (await AdminAccessIsOffForAsync(grantedScopes, cancellationToken))
+        {
+            Block(ctx);
+            return RedirectToPage();
+        }
 
         await UpsertPreferenceAsync(supabaseUserId, ctx.ClientId, grantedScopes, cancellationToken);
 
@@ -237,6 +281,39 @@ public sealed class ConsentModel(
             User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "(anonymous)", ctx.ClientId);
 
         return Redirect(url);
+    }
+
+    /// <summary>
+    /// True when <paramref name="scopes"/> include an admin scope and the signed-in user's MCP admin
+    /// access is off. The opt-in is read only for an admin grant; citizen grants never touch it.
+    /// </summary>
+    private async Task<bool> AdminAccessIsOffForAsync(IEnumerable<string> scopes, CancellationToken cancellationToken)
+    {
+        if (!FreshApproval.IncludesAdminScope(scopes))
+        {
+            return false;
+        }
+
+        var supabaseUserId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        return string.IsNullOrEmpty(supabaseUserId)
+            || !await adminAccessReader.IsEnabledForSupabaseUserAsync(supabaseUserId, cancellationToken);
+    }
+
+    /// <summary>
+    /// Shows the blocked notice and makes it stick to this request: the context cookie is written
+    /// again with <see cref="ConsentContext.AdminAccessBlocked"/> set, keeping its nonce and mint
+    /// time. The cookie is not deleted, because Deny still needs it to answer the client.
+    /// </summary>
+    private void Block(ConsentContext ctx)
+    {
+        AdminAccessBlocked = true;
+        Scopes = [];
+        StrippedScopes = [];
+        ConsentContextCookie.Append(
+            Response, consentContextProtector.Protect(ctx with { AdminAccessBlocked = true }), Request.IsHttps);
+        logger.LogWarning(
+            "Consent: admin scopes requested by client {ClientId} for sub {Sub} while MCP admin access is off; blocked",
+            ctx.ClientId, User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "(anonymous)");
     }
 
     private ConsentContext? ReadContext()

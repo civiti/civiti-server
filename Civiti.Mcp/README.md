@@ -84,7 +84,7 @@ No other `Civiti.Auth` endpoint is rate-limited. The client IP comes from `X-For
 1. **Discovery.** The client follows the `401` to the discovery document, then to `Civiti.Auth`'s OAuth metadata.
 2. **Registration.** The client registers at `POST /register` (Dynamic Client Registration, in `RegisterEndpoint.cs`).
 3. **Sign-in.** `/authorize` sends the user to `/Login`, for Google or email and password through Supabase. `Civiti.Auth` keeps the user's identity and discards the Supabase token.
-4. **Consent.** `/Consent` shows the client, the scopes and a privacy notice. It is all-or-nothing, and the decision is stored per user and client, except that a grant including an admin scope, or any grant to a shared allow-listed client such as `claude-ai-admin`, needs approval every time.
+4. **Consent.** `/Consent` shows the client, the scopes and a privacy notice. It is all-or-nothing, and the decision is stored per user and client, except that a grant including an admin scope, or any grant to a shared allow-listed client such as `claude-ai-admin`, needs approval every time. A grant including an admin scope can't be approved at all while the user's MCP admin access is off.
 5. **Tokens.** The client redeems the code at `/token` with PKCE.
 6. **Calls.** `Civiti.Mcp` checks the JWT against `Civiti.Auth`'s signing keys, with no database call.
 7. **Refresh.** Each refresh re-checks the user against Supabase and rotates the refresh token.
@@ -94,7 +94,7 @@ No other `Civiti.Auth` endpoint is rate-limited. The client IP comes from `X-For
 | Access token (JWT, audience `civiti-mcp`) | 15 minutes |
 | Refresh token | 30 days, restarted by every refresh, so an active client stays connected |
 | Sign-in session cookie | 30 minutes, not extended by activity |
-| Consent cookie | 10 minutes, single use |
+| Consent cookie | 10 minutes, single use; a blocked admin request keeps it until Deny or expiry |
 
 **Scopes.** Clients get `civiti.read`, `civiti.write` and `offline_access`. See the [tool inventory](docs/tool-inventory.md) for what each tool needs.
 
@@ -103,7 +103,7 @@ No other `Civiti.Auth` endpoint is rate-limited. The client IP comes from `X-For
 - At most 10 redirect URIs, and a client name of at most 200 characters.
 - Clients are public, so PKCE is required. They show as "Unverified" on the consent screen.
 
-**Admin scopes.** `AdminScopeFilter` strips `civiti.admin.*` unless the client is allow-listed with admin access (`claude-ai-admin` or `claude-code`) and the user's Supabase role is `admin`. Registered clients never qualify. It also drops any scope name it doesn't know exactly, and `Civiti.Mcp` compares scope names exactly too. The admin tools also need the admin role claim and the admin's own MCP admin access switched on, which is read on every call. See [Connecting as an admin](#connecting-as-an-admin).
+**Admin scopes.** `AdminScopeFilter` strips `civiti.admin.*` unless the client is allow-listed with admin access (`claude-ai-admin` or `claude-code`) and the user's Supabase role is `admin`. Registered clients never qualify. It also drops any scope name it doesn't know exactly, and `Civiti.Mcp` compares scope names exactly too. `/authorize` then refuses a code with an admin scope while the admin's own MCP admin access is off. The admin tools also need the admin role claim and that access switched on, which is read on every call. See [Connecting as an admin](#connecting-as-an-admin).
 
 **Revocation.** Clients can call `POST /revoke`, which stops further refreshes. An access token that was already issued keeps working for up to 15 minutes, because `Civiti.Mcp` doesn't ask `Civiti.Auth` about each call. A background job also revokes sessions with admin scopes when the user stops being an admin. Users have no page to see or revoke connections yet.
 
@@ -123,7 +123,9 @@ Allow-listed entries come from `Civiti.Auth/Startup/ClientAllowListSeeder.cs`. A
 
 Only accounts whose Supabase role is `admin` get admin scopes, whatever the client. Everyone else connecting this way gets the citizen tools.
 
-1. **Switch on your MCP admin access first.** Call `PUT /api/admin/users/{your Supabase id}/mcp-admin-access` on Civiti.Api with `{"enabled": true}` and your own Supabase access token. Only you can switch yours on; any admin can switch anyone's off, which also revokes that user's admin-scoped sessions at once. If you connect before switching it on, the five-minute sweep in Civiti.Auth revokes the connection and you have to connect again.
+1. **Switch on your MCP admin access first.** On civiti.ro, go to Admin → Asistent AI ([civiti.ro/admin/asistent-ai](https://civiti.ro/admin/asistent-ai)) and switch it on. The page uses Civiti.Api's `PUT /api/admin/users/{your Supabase id}/mcp-admin-access`, which also still works directly with `{"enabled": true}` and your own Supabase access token. Only you can switch yours on; any admin can switch anyone's off, which also revokes that user's admin-scoped sessions at once.
+   - **Switching on closes every earlier admin connection, at once.** Switching on from off revokes every admin-scoped grant and refresh token you hold, and the admin tools refuse any admin token issued before the switch-on (`connected_before_switch_on`). So connect after switching on. Switching on when it's already on changes nothing.
+   - **Connecting before switching on is refused.** The consent page says "Civiti admin access is switched off" and offers only "Return to Claude", and `/authorize` issues no admin code. That consent page stays blocked even after you switch on, so start again from your own Claude.
 2. **Add the admin connector.**
    - **claude.ai** (and through it Claude Desktop, mobile and Claude Code with a claude.ai login): Customize → Connectors → Add custom connector. Enter the `/mcp/admin` URL from [Production URL](#production-url). Under **OAuth client**, choose **Your own OAuth client**, enter `claude-ai-admin` as the client ID and leave the secret blank. claude.ai can't change these settings after the connector is added; remove it and add it again to fix them.
    - **Claude Code without a claude.ai login:** `claude mcp add --transport http --client-id claude-code civiti-admin <production origin>/mcp/admin`.
@@ -132,6 +134,8 @@ Only accounts whose Supabase role is `admin` get admin scopes, whatever the clie
 The admin connector serves the citizen tools too, so one connector is enough. On a plan that allows a single custom connector, replace the citizen one with it. Each admin connects separately with their own account.
 
 If the connector shows no admin tools, it was added without the `claude-ai-admin` client ID (claude.ai registered itself instead), or the account isn't an admin. The consent page, when it appears, then lists no "(admin)" permissions and says the admin scopes "cannot be granted". A connector that registered itself and was approved before may reconnect without showing the page at all.
+
+To check a connection, call the `whoami` tool. It says whether the connection is signed in and which Civiti scopes it has. On a connection with an admin scope it also says whether the admin tools are available and, if not, the reason and message an admin tool would return. It returns no account identifiers, and a connection without an admin scope gets no admin information at all.
 
 ## Tools
 
@@ -226,19 +230,21 @@ What a client or user sees, and what it means:
 | `no_civiti_account` (`403`) after sign-in | The account has no Civiti profile | Sign up on civiti.ro first. |
 | `invalid_redirect_uri` from `/register` | The client's callback isn't loopback or the claude.ai callback | See [Supported clients](#supported-clients). |
 | The admin connector connects but shows no admin tools | It was added without the `claude-ai-admin` client ID, so claude.ai registered itself and the admin scopes were stripped; or the account isn't an admin | Remove the connector and add it again as in [Connecting as an admin](#connecting-as-an-admin). |
-| The admin connector stops working a few minutes after connecting | MCP admin access was off, so the sweep revoked the connection | Switch it on, then connect again. |
+| The consent page says "Civiti admin access is switched off" | The connection asks for admin scopes and the account's MCP admin access is off | If you started it yourself, switch access on at civiti.ro → Admin → Asistent AI, then connect again from your own Claude. That page stays blocked. If someone sent you the link, close the page. |
+| `access_denied`, "MCP admin access is switched off for this account." | `/authorize` refused an admin code because access was off when the code would have been issued | Switch it on, then connect again. |
+| Admin tools refuse with `connected_before_switch_on` | The connection was made before MCP admin access was last switched on, and switching on closes every earlier admin connection | Disconnect the admin connector and connect it again. |
 | `invalid_grant`, "The upstream user no longer exists." on every refresh, so the client signs in again every 15 minutes | `SUPABASE_SERVICE_KEY` is missing on `Civiti-Auth`, or the user really was deleted | Check the startup log for `SUPABASE_SERVICE_KEY is not set`, then set the key. Without it, the admin session sweep is skipped too. |
 | `invalid_grant`, "Could not revalidate the upstream user." | Supabase was unreachable, and refresh fails closed | Sign in again once Supabase recovers. |
 | `invalid_grant` with `ID2004` right after a deploy | An `OIDC_*` key changed | Everyone signs in once. If it wasn't deliberate, restore the old key. |
 | Tool returns `reason: "unauthenticated"` | The client is on `/mcp/public` | Use `/mcp` and sign in. |
-| Tool returns `reason: "missing_scope"` | The token lacks `civiti.read` or `civiti.write`, or an admin scope for an admin tool | Reconnect and approve the scope. |
+| Tool returns `reason: "missing_scope"` | The token lacks `civiti.read` or `civiti.write`, or an admin scope for an admin tool | Reconnect and approve the scope. For an admin tool, use the admin connector (see [Connecting as an admin](#connecting-as-an-admin)). |
 | Admin tool returns `reason: "not_admin"` | The token's role claim isn't `admin` | Only Supabase admins can use admin tools. |
-| Admin tool returns `reason: "mcp_admin_disabled"` | The admin's MCP admin access is off | Switch it on through Civiti.Api (see Authentication). |
+| Admin tool returns `reason: "mcp_admin_disabled"` | The admin's MCP admin access is off | The admin switches it on at civiti.ro → Admin → Asistent AI, then connects the admin connector again. No tool can switch it on. |
 | A `propose_*` tool or `confirm_admin_action` returns `reason: "issue_changed"` | The issue was edited, decided by another admin or reported after it was read | Read it again with `get_pending_issue` and propose again. |
 | Tool returns `reason: "user_profile_missing"` | The account hasn't finished signup | Finish signup in the app. |
 | Tool returns a generic error | The service refused the call, for example a comment rate limit | Check the `Civiti-MCP` logs. |
 
-[`docs/tool-inventory.md` §2.3](docs/tool-inventory.md#23-errors-moderation-and-untrusted-content) lists every structured tool error.
+[`docs/tool-inventory.md` §2.3](docs/tool-inventory.md#23-errors-moderation-and-untrusted-content) lists every structured tool error, and [§3](docs/tool-inventory.md#3-admin-tools) the admin gate's messages. `whoami` shows the admin gate's reason and message for an admin connection without calling an admin tool.
 
 ## Documents
 

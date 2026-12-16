@@ -13,7 +13,8 @@ public static class ScopeClaimExtensions
     /// - OpenIddict's private <c>oi_scp</c> claim arrives one-per-claim.
     ///
     /// In practice OpenIddict.Validation surfaces both. Matching either keeps us tolerant of
-    /// future configuration changes upstream and matches what <c>WhoAmITools</c> already does.
+    /// future configuration changes upstream. <c>whoami</c> lists a token's scopes through this
+    /// helper too.
     ///
     /// Tokens are split on the space character only and compared exactly, never trimmed.
     /// OpenIddict splits scopes on spaces alone, so a scope like <c>"\tciviti.admin.read"</c>

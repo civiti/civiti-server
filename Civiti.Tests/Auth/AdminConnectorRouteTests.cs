@@ -325,7 +325,7 @@ public class AdminConnectorRouteTests
     public void Consent_WarnsWhenTheApprovalCoversOnlyThisRequest(
         string clientId, string[] scopes, bool grantsAdmin, bool warns)
     {
-        var model = new ConsentModel(null!, null!, null!, null!, null!, null!)
+        var model = new ConsentModel(null!, null!, null!, null!, null!, null!, null!)
         {
             ClientId = clientId,
             Scopes = scopes.Select(ConsentModel.ScopeDescriptor.For).ToList()

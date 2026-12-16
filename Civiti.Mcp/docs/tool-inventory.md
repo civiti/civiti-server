@@ -64,7 +64,7 @@ The table columns in §1 and §2 mean:
 | `get_categories` | Public | none | Read | List the issue categories with their Romanian labels. |
 | `get_leaderboard` | Public | none | Read | Rank contributors by points, issues, resolved issues or votes. |
 | `mark_email_sent` | Public | none | Write | Add one to an issue's public petition-email counter. |
-| `whoami` | Public | none | Read | Show the caller's subject, scopes and role, or `authenticated: false`. Diagnostic; removal is tracked in #116. |
+| `whoami` | Public | none | Read | Check the connection: `authenticated`, the token's known Civiti `scopes` and, only for an admin-scoped token, `admin` with `toolsAvailable`, `reason` and `message` from the admin gate. Returns no account identifiers (no `sub`, role, issuer or audience, #116). |
 
 ### Parameters worth knowing
 
@@ -165,12 +165,27 @@ Admin tools let an admin moderate the approval queue from an MCP client. Every o
 | The token's role claim is `admin`. | `not_admin` |
 | A live Civiti profile matches the `sub`. | `user_profile_missing` |
 | That admin's MCP admin access is switched on, read from the database on every call. | `mcp_admin_disabled` |
+| The token has an issue time (`iat`). | `missing_issued_at` |
+| The token was issued no earlier than the moment access was last switched on. | `connected_before_switch_on` |
 
-The last check is what makes switching access off immediate: an issued access token stays valid for up to 15 minutes, but every admin call re-reads the switch. See [`auth-design.md` §9](auth-design.md#9-admin-specific-hardening) for the switch and how sessions are revoked.
+The last checks make switching access off, and on again, take effect at once: an issued access token stays valid for up to 15 minutes, but every admin call re-reads the switch and when it was last switched on. See [`auth-design.md` §9](auth-design.md#9-admin-specific-hardening) for the switch and how sessions are revoked.
+
+Each refusal's `message` says what the person can do. The page named in three of them, [civiti.ro/admin/asistent-ai](https://civiti.ro/admin/asistent-ai), is pinned in `McpAdminContext.AdminAccessPageUrl`. No message carries user data.
+
+| `reason` | `message` |
+| --- | --- |
+| `unauthenticated` | Bearer token required. |
+| `missing_scope` | This connection wasn't granted '{scope}'. Admin tools need the separate Civiti admin connector; the steps are at https://civiti.ro/admin/asistent-ai (civiti.ro → Admin → Asistent AI). |
+| `missing_subject` | Bearer token has no sub claim. |
+| `not_admin` | Admin tools are for Civiti admins only, and this account isn't one. |
+| `user_profile_missing` | No active Civiti profile is linked to this account, so the admin tools aren't available. |
+| `mcp_admin_disabled` | MCP admin access is switched off for this account. The account's owner can switch it on at https://civiti.ro/admin/asistent-ai (civiti.ro → Admin → Asistent AI), then connect the admin connector again. It can't be switched on from here. |
+
+`whoami` runs the same checks through `IMcpAdminContext.DescribeAsync` and returns the same `reason` and `message`, but only for a token that carries an admin scope.
 
 `tools/list` hides the admin tools unless the token carries an admin scope, so citizens and `/mcp/public` never see them. That is visibility only; the gate above decides every call.
 
-**How an admin reaches these tools.** Through the admin connector, `/mcp/admin`, added with the allow-listed `claude-ai-admin` client id in claude.ai or `--client-id claude-code` in Claude Code. Its discovery asks for the admin scopes, and Civiti.Auth grants them only to those two clients and only to admins. See [`auth-design.md` §9](auth-design.md#9-admin-specific-hardening) and the README's [Connecting as an admin](../README.md#connecting-as-an-admin).
+**How an admin reaches these tools.** Through the admin connector, `/mcp/admin`, added with the allow-listed `claude-ai-admin` client id in claude.ai or `--client-id claude-code` in Claude Code. Its discovery asks for the admin scopes, and Civiti.Auth grants them only to those two clients, only to admins, and only while that admin's MCP admin access is switched on. See [`auth-design.md` §9](auth-design.md#9-admin-specific-hardening) and the README's [Connecting as an admin](../README.md#connecting-as-an-admin).
 
 ### 3.1 Read
 
