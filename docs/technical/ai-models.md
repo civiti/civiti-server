@@ -18,8 +18,8 @@ The model is set in one place: **`ClaudeConfiguration.Model`** in `Civiti.Infras
 
 | Setting | Where | Current value |
 |---|---|---|
-| Model | `ClaudeConfiguration.Model` (code only) | `claude-sonnet-5-5` |
-| Effort (`output_config.effort`) | `ClaudeConfiguration.Effort` (code only) | `low` |
+| Model | `ClaudeConfiguration.Model` (code only) | `claude-sonnet-5-6` |
+| Effort (`output_config.effort`) | `ClaudeConfiguration.Effort` (code only) | `medium` |
 | Thinking | not sent, so the model uses its default (adaptive, scaled by effort) | - |
 | Max output tokens | `DefaultMaxTokens`, overridable with `CLAUDE_MAX_TOKENS` | 4096 |
 | Request timeout | `DefaultTimeoutSeconds`, overridable with `CLAUDE_TIMEOUT_SECONDS` | 30s |
@@ -55,5 +55,6 @@ To roll back, revert the commit. There's no env-var switch.
 
 | Date | Model | Effort | Notes |
 |---|---|---|---|
+| 2026-12 | `claude-sonnet-5-6` | `medium` | Moved from Sonnet 5.5, same price. Effort raised from `low` to `medium`, the model's own default. No other request changes needed. |
 | 2026-11 | `claude-sonnet-5-5` | `low` | Moved from Haiku 4.5. Added effort, a stop-reason check and the model in the petition hash; SDK 5.8.0 → 5.10.0. |
 | earlier | `claude-haiku-4-5` | (default) | Could be overridden per service with `CLAUDE_MODEL`. |

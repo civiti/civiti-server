@@ -16,15 +16,15 @@ public class ClaudeConfiguration
     /// changing it invalidates every cached petition core. Before changing it, follow
     /// docs/technical/ai-models.md.
     /// </summary>
-    public const string Model = "claude-sonnet-5-5";
+    public const string Model = "claude-sonnet-5-6";
 
     /// <summary>
-    /// output_config.effort sent with every request. Both features are short, single-turn rewriting
-    /// tasks, which is what <c>low</c> is for; Sonnet 5.5's default is <c>high</c>, which would add
-    /// thinking (and latency) to every call. Thinking itself is left at the model's default
-    /// (adaptive) — at <c>low</c> the model skips it on most simple requests.
+    /// output_config.effort sent with every request. <c>medium</c> is also Sonnet 5.6's own default;
+    /// it is sent explicitly so a model change can't silently shift it (Sonnet 5.5 defaulted to
+    /// <c>high</c>). Thinking itself is left at the model's default (adaptive, scaled by effort) and
+    /// counts toward <see cref="MaxTokens"/> and the request timeout.
     /// </summary>
-    public const ThinkingEffort Effort = ThinkingEffort.low;
+    public const ThinkingEffort Effort = ThinkingEffort.medium;
 
     public const int DefaultMaxTokens = 4096;
     public const int DefaultTimeoutSeconds = 30;
