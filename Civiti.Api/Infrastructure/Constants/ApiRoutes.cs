@@ -65,6 +65,7 @@ public static class ApiRoutes
     {
         public const string Base = $"{ApiBase}/authorities";
         public const string ById = "/{id:guid}";
+        public const string Suggested = "/suggested";
     }
 
     public static class Utility

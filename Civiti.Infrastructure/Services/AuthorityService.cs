@@ -61,6 +61,52 @@ public class AuthorityService(
         }
     }
 
+    public async Task<List<SuggestedAuthorityResponse>> GetSuggestedAuthoritiesAsync(
+        string? district,
+        IssueProblemType? problemType,
+        IssueCategory? category)
+    {
+        try
+        {
+            IReadOnlyList<AuthoritySuggestionRules.Suggestion> suggestions =
+                AuthoritySuggestionRules.For(district, problemType, category);
+
+            List<Guid> ids = suggestions
+                .SelectMany(s => new[] { s.Authority.LiveId, s.Authority.SeededId })
+                .ToList();
+
+            List<Authority> authorities = await context.Authorities
+                .AsNoTracking()
+                .Where(a => a.IsActive && ids.Contains(a.Id))
+                .ToListAsync();
+
+            List<SuggestedAuthorityResponse> result = [];
+            foreach (AuthoritySuggestionRules.Suggestion suggestion in suggestions)
+            {
+                if (authorities.Find(a => suggestion.Authority.Matches(a.Id)) is { } authority)
+                {
+                    result.Add(new SuggestedAuthorityResponse
+                    {
+                        Id = authority.Id,
+                        Name = authority.Name,
+                        Email = authority.Email,
+                        City = authority.City,
+                        District = authority.District,
+                        Preselected = suggestion.Preselected
+                    });
+                }
+            }
+
+            return result;
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Error getting suggested authorities with problemType={ProblemType}, category={Category}",
+                problemType, category);
+            throw;
+        }
+    }
+
     public async Task<AuthorityResponse?> GetAuthorityByIdAsync(Guid id)
     {
         try
