@@ -3,6 +3,7 @@ using Anthropic.SDK;
 using Civiti.Application.Services;
 using Civiti.Infrastructure.Configuration;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 
 namespace Civiti.Infrastructure.Services.Claude;
 
@@ -14,8 +15,9 @@ public static class ClaudeServiceCollectionExtensions
 {
     /// <summary>
     /// Binds <see cref="ClaudeConfiguration"/> (env var first, then appsettings, then the code
-    /// default) and registers the shared <see cref="AnthropicClient"/>, the per-user rate limiter,
-    /// the petition cache store and <see cref="IClaudeEnhancementService"/>. Returns the bound
+    /// default) and registers the shared <see cref="AnthropicClient"/>, the per-user rate limiters,
+    /// the petition cache store, <see cref="IClaudeEnhancementService"/> and
+    /// <see cref="IPhotoDraftService"/> with its daily counter. Returns the bound
     /// configuration so the host can log it. The model is not read from configuration at all; see
     /// <see cref="ClaudeConfiguration.Model"/>.
     /// </summary>
@@ -28,6 +30,10 @@ public static class ClaudeServiceCollectionExtensions
             TimeoutSeconds = GetInt(configuration, "CLAUDE_TIMEOUT_SECONDS", "Claude:TimeoutSeconds", ClaudeConfiguration.DefaultTimeoutSeconds),
             RateLimitPerMinute = GetInt(configuration, "CLAUDE_RATE_LIMIT_PER_MINUTE", "Claude:RateLimitPerMinute", ClaudeConfiguration.DefaultRateLimitPerMinute),
             PetitionCacheHours = GetInt(configuration, "PETITION_CACHE_HOURS", "Claude:PetitionCacheHours", ClaudeConfiguration.DefaultPetitionCacheHours),
+            PhotoDraftMaxTokens = GetInt(configuration, "CLAUDE_PHOTO_DRAFT_MAX_TOKENS", "Claude:PhotoDraftMaxTokens", ClaudeConfiguration.DefaultPhotoDraftMaxTokens),
+            PhotoDraftTimeoutSeconds = GetInt(configuration, "CLAUDE_PHOTO_DRAFT_TIMEOUT_SECONDS", "Claude:PhotoDraftTimeoutSeconds", ClaudeConfiguration.DefaultPhotoDraftTimeoutSeconds),
+            PhotoDraftRateLimitPerMinute = GetInt(configuration, "CLAUDE_PHOTO_DRAFT_RATE_LIMIT_PER_MINUTE", "Claude:PhotoDraftRateLimitPerMinute", ClaudeConfiguration.DefaultPhotoDraftRateLimitPerMinute),
+            PhotoDraftDailyLimit = GetInt(configuration, "CLAUDE_PHOTO_DRAFT_DAILY_LIMIT", "Claude:PhotoDraftDailyLimit", ClaudeConfiguration.DefaultPhotoDraftDailyLimit),
             IgnoredModelOverride = GetString(configuration, "CLAUDE_MODEL", "Claude:Model")
         };
         services.AddSingleton(claudeConfig);
@@ -39,24 +45,32 @@ public static class ClaudeServiceCollectionExtensions
         // on ClaudeConfiguration.IsConfigured before calling it.
         services.AddSingleton(_ => new AnthropicClient(claudeConfig.ApiKey));
 
-        // Per-user sliding window shared by both AI features.
-        services.AddSingleton(_ => PartitionedRateLimiter.Create<Guid, Guid>(userId =>
-            RateLimitPartition.GetSlidingWindowLimiter(
-                partitionKey: userId,
-                factory: _ => new SlidingWindowRateLimiterOptions
-                {
-                    PermitLimit = claudeConfig.RateLimitPerMinute,
-                    Window = TimeSpan.FromMinutes(1),
-                    SegmentsPerWindow = 6, // 10-second segments for smoother rate limiting
-                    QueueLimit = 0,
-                    AutoReplenishment = true
-                })));
+        // Per-user sliding window shared by both text features. Photo drafts have their own.
+        services.AddSingleton(_ => CreatePerUserLimiter(claudeConfig.RateLimitPerMinute));
+        services.AddSingleton(_ => new PhotoDraftRateLimiter(CreatePerUserLimiter(claudeConfig.PhotoDraftRateLimitPerMinute)));
 
         services.AddScoped<IPetitionBodyCacheStore, PetitionBodyCacheStore>();
         services.AddScoped<IClaudeEnhancementService, ClaudeEnhancementService>();
 
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddScoped<IPhotoDraftUsageStore, PhotoDraftUsageStore>();
+        services.AddScoped<IPhotoDraftService, ClaudePhotoDraftService>();
+
         return claudeConfig;
     }
+
+    private static PartitionedRateLimiter<Guid> CreatePerUserLimiter(int permitsPerMinute) =>
+        PartitionedRateLimiter.Create<Guid, Guid>(userId =>
+            RateLimitPartition.GetSlidingWindowLimiter(
+                partitionKey: userId,
+                factory: _ => new SlidingWindowRateLimiterOptions
+                {
+                    PermitLimit = permitsPerMinute,
+                    Window = TimeSpan.FromMinutes(1),
+                    SegmentsPerWindow = 6, // 10-second segments for smoother rate limiting
+                    QueueLimit = 0,
+                    AutoReplenishment = true
+                }));
 
     // Same precedence as Civiti.Api's GetEnvOrConfig helpers: a non-blank env var wins, else the
     // appsettings key, else the default.

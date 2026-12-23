@@ -30,6 +30,17 @@ public class AuthorityListResponse
 }
 
 /// <summary>
+/// Response model for an authority suggested for a problem
+/// </summary>
+public class SuggestedAuthorityResponse : AuthorityListResponse
+{
+    /// <summary>
+    /// True when the client should select it for the user from the start. The user can always change it.
+    /// </summary>
+    public bool Preselected { get; set; }
+}
+
+/// <summary>
 /// Response model for authority linked to an issue
 /// </summary>
 public class IssueAuthorityResponse

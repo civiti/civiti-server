@@ -1,6 +1,4 @@
 using System.Net;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using Civiti.Infrastructure.Data;
@@ -52,12 +50,7 @@ builder.Host.UseSerilog();
 // Add services
 builder.Services.AddEndpointsApiExplorer();
 // Configure JSON serialization to handle enums as strings (case-insensitive)
-builder.Services.ConfigureHttpJsonOptions(options =>
-{
-    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: true));
-    options.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
-    options.SerializerOptions.NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals;
-});
+builder.Services.ConfigureApiJson();
 
 // Configure Swagger with comprehensive documentation
 builder.Services.AddSwaggerGen(options => { options.ConfigureSwagger(builder.Configuration); });
@@ -689,6 +682,7 @@ app.UseAuthorization();
 app.MapAuthEndpoints();
 app.MapUserEndpoints();
 app.MapIssueEndpoints();
+app.MapPhotoDraftEndpoints(); // Report drafts from photos
 app.MapAdminEndpoints();
 app.MapGamificationEndpoints();
 app.MapAuthorityEndpoints();

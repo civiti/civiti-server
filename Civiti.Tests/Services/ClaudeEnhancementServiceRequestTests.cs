@@ -1,5 +1,3 @@
-using System.Net;
-using System.Text;
 using System.Text.Json;
 using System.Threading.RateLimiting;
 using Anthropic.SDK;
@@ -9,8 +7,10 @@ using Civiti.Application.Services;
 using Civiti.Domain.Entities;
 using Civiti.Infrastructure.Configuration;
 using Civiti.Infrastructure.Services.Claude;
+using Civiti.Tests.Helpers;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
 
@@ -25,29 +25,11 @@ namespace Civiti.Tests.Services;
 /// </summary>
 public class ClaudeEnhancementServiceRequestTests
 {
-    private const string ThinkingThenText = """[{"type":"thinking","thinking":"","signature":"sig"},{"type":"text","text":"__TEXT__"}]""";
-
-    private sealed class FakeAnthropicHandler(string stopReason, string text) : HttpMessageHandler
-    {
-        public List<string> RequestBodies { get; } = [];
-
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            RequestBodies.Add(await request.Content!.ReadAsStringAsync(cancellationToken));
-            var content = ThinkingThenText.Replace("__TEXT__", JsonEncodedText.Encode(text).ToString());
-            var json = $$$"""{"id":"msg_test","type":"message","role":"assistant","model":"{{{ClaudeConfiguration.Model}}}","content":{{{content}}},"stop_reason":"{{{stopReason}}}","usage":{"input_tokens":10,"output_tokens":10}}""";
-            return new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(json, Encoding.UTF8, "application/json")
-            };
-        }
-    }
-
     private static ClaudeEnhancementService CreateService(FakeAnthropicHandler handler, IPetitionBodyCacheStore? cache = null) =>
         new(new Mock<ILogger<ClaudeEnhancementService>>().Object,
             new ClaudeConfiguration { ApiKey = "sk-test" },
             PartitionedRateLimiter.Create<Guid, Guid>(key => RateLimitPartition.GetNoLimiter(key)),
-            new AnthropicClient(new APIAuthentication("sk-test"), new HttpClient(handler)),
+            handler.CreateClient(),
             cache ?? new Mock<IPetitionBodyCacheStore>().Object);
 
     private static EnhanceTextRequest SampleEnhanceRequest() => new()
@@ -103,6 +85,41 @@ public class ClaudeEnhancementServiceRequestTests
             .Should().Be(ClaudeConfiguration.Effort.ToString());
         body.RootElement.TryGetProperty("thinking", out _).Should().BeFalse();
         body.RootElement.TryGetProperty("temperature", out _).Should().BeFalse();
+    }
+
+    // The whole body on purpose, unlike the checks above: another feature that shares the request
+    // builder must not be able to change what the text features send. Only the prompts are left out,
+    // because their wording is free to change.
+    private static string ExpectedTextRequest(string system, string user) =>
+        $$$"""{"max_tokens":{{{ClaudeConfiguration.DefaultMaxTokens}}},"stream":false,"output_config":{"effort":"{{{ClaudeConfiguration.Effort}}}"},"model":"{{{ClaudeConfiguration.Model}}}","messages":[{"role":"user","content":[{"type":"text","text":{{{user}}}}]}],"system":[{"type":"text","text":{{{system}}}}]}""";
+
+    private static void AssertIsExactlyTheTextRequest(string body)
+    {
+        using var json = JsonDocument.Parse(body);
+        var system = json.RootElement.GetProperty("system")[0].GetProperty("text").GetRawText();
+        var user = json.RootElement.GetProperty("messages")[0].GetProperty("content")[0].GetProperty("text").GetRawText();
+
+        body.Should().Be(ExpectedTextRequest(system, user));
+    }
+
+    [Fact]
+    public async Task EnhanceTextAsync_SendsExactlyTheTextRequest()
+    {
+        var handler = new FakeAnthropicHandler("end_turn", """{"enhancedDescription":"Text."}""");
+
+        await CreateService(handler).EnhanceTextAsync(SampleEnhanceRequest(), Guid.NewGuid());
+
+        AssertIsExactlyTheTextRequest(handler.RequestBodies.Should().ContainSingle().Subject);
+    }
+
+    [Fact]
+    public async Task GeneratePetitionBodyAsync_SendsExactlyTheTextRequest()
+    {
+        var handler = new FakeAnthropicHandler("end_turn", "Nucleu.");
+
+        await CreateService(handler).GeneratePetitionBodyAsync(SamplePetitionRequest(), Guid.NewGuid());
+
+        AssertIsExactlyTheTextRequest(handler.RequestBodies.Should().ContainSingle().Subject);
     }
 
     [Theory]
@@ -169,6 +186,19 @@ public class ClaudeEnhancementServiceRequestTests
         };
 
         service.ReadCompletedText(response, "test").Should().Be("Prima parte. A doua parte.");
+    }
+
+    [Fact]
+    public void ReadCompletedText_CanTakeTheLastBlockAlone()
+    {
+        MessageResponse response = new()
+        {
+            StopReason = "end_turn",
+            Content = [new TextContent { Text = "{\"title\":\"Groa" }, new ThinkingContent(), new TextContent { Text = "{\"title\":\"Groapă\"}" }]
+        };
+
+        ClaudeEnhancementService.ReadCompletedText(NullLogger.Instance, response, "test", lastBlockOnly: true)
+            .Should().Be("{\"title\":\"Groapă\"}");
     }
 
     [Fact]

@@ -78,6 +78,13 @@ PORT=8080  # Railway provides this
 # see docs/technical/ai-models.md.
 CLAUDE_API_KEY=your-claude-api-key
 
+# Civiti-Server only, optional: drafts from photos. These are the defaults.
+# A limit of 0 turns photo drafts off; users then write the report themselves.
+CLAUDE_PHOTO_DRAFT_MAX_TOKENS=4096
+CLAUDE_PHOTO_DRAFT_TIMEOUT_SECONDS=30
+CLAUDE_PHOTO_DRAFT_RATE_LIMIT_PER_MINUTE=3
+CLAUDE_PHOTO_DRAFT_DAILY_LIMIT=20
+
 # Civiti-Server only, optional; see "Sign in with Apple" below.
 APPLE_TEAM_ID=your-10-character-team-id
 APPLE_KEY_ID=your-10-character-key-id

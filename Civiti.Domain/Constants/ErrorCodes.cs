@@ -40,4 +40,16 @@ public static class ErrorCodes
     /// UnderReview), typically because another admin decided first.
     /// </summary>
     public const string IssueNotReviewable = "ISSUE_NOT_REVIEWABLE";
+
+    /// <summary>
+    /// 429 — too many photo draft requests in the last minute. Checked before the daily limit, so
+    /// waiting a minute does not always help; the client should go on without a draft.
+    /// </summary>
+    public const string PhotoDraftRateLimited = "PHOTO_DRAFT_RATE_LIMITED";
+
+    /// <summary>
+    /// 429 — the user has used all photo drafts of the day (Romanian time). Retrying today is
+    /// pointless; the client should go on without a draft.
+    /// </summary>
+    public const string PhotoDraftDailyLimit = "PHOTO_DRAFT_DAILY_LIMIT";
 }
