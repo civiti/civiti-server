@@ -174,10 +174,27 @@ public class PhotoDraftParserTests
     [InlineData("Mașina cj-12-abc blochează trotuarul.")]
     [InlineData("Numărul: „B 123 ABC”.")]
     [InlineData("Mașina cu număr roșu B 012345 stă aici.")]
-    [InlineData("Mașina cu număr roșu CJ 1234 stă aici.")]
+    [InlineData("Mașina cu număr roșu CJ 01234 stă aici.")]
     [InlineData("Mașina cu număr roșu B-123456 stă aici.")]
     [InlineData("Mașina CD 123 456 stă aici.")]
     [InlineData("Mașina CB 1234 AB stă aici.")]
+    // Number plates as people type them
+    [InlineData("Mașina cu numărul b 123 abc blochează trotuarul.")]
+    [InlineData("Mașina cu numărul B 123 abc blochează trotuarul.")]
+    [InlineData("Mașina cu numărul cj 12 abc blochează trotuarul.")]
+    // Number plates with other separators: non-breaking hyphen, long dash, slash, middle dot, bullet
+    [InlineData("Mașina B\u2011123\u2011ABC blochează trotuarul.")]
+    [InlineData("Mașina B—123—ABC blochează trotuarul.")]
+    [InlineData("Mașina B/123/ABC blochează trotuarul.")]
+    [InlineData("Mașina B·123·ABC blochează trotuarul.")]
+    [InlineData("Mașina B•123•ABC blochează trotuarul.")]
+    // ... and with non-breaking, narrow and zero-width spaces
+    [InlineData("Mașina B\u00A0123\u00A0ABC blochează trotuarul.")]
+    [InlineData("Mașina B\u202F123\u202FABC blochează trotuarul.")]
+    [InlineData("Mașina B\u200B123\u200BABC blochează trotuarul.")]
+    [InlineData("Mașina cu număr roșu B\u2011012345 stă aici.")]
+    // An engine name written like a plate is a plate
+    [InlineData("Mașina B-99-TDI blochează trotuarul.")]
     // Phone numbers
     [InlineData("Sunați la 0722123456.")]
     [InlineData("Sunați la 0722 123 456.")]
@@ -186,6 +203,9 @@ public class PhotoDraftParserTests
     [InlineData("Sunați la +40 722 123 456.")]
     [InlineData("Sunați la +40 (0)722 123 456.")]
     [InlineData("Sunați la 0040722123456.")]
+    [InlineData("Sunați la 0722\u2011123\u2011456.")]
+    [InlineData("Sunați la 0722—123—456.")]
+    [InlineData("Sunați la 0722/123456 după 01.03.2026.")]
     // Links
     [InlineData("Vezi https://example.com/a")]
     [InlineData("Vezi HTTP://EXAMPLE.TEST")]
@@ -194,6 +214,12 @@ public class PhotoDraftParserTests
     [InlineData("Vezi sub-domeniu.exemplu.com.")]
     [InlineData("Vezi EXEMPLU.RO")]
     [InlineData("Scrie la cineva@exemplu.test")]
+    [InlineData("Vezi bit.ly/abc")]
+    [InlineData("Vezi t.me/abc")]
+    [InlineData("Vezi firma.md")]
+    [InlineData("Vezi wa.me/40722123456")]
+    [InlineData("Vezi goo.gl sau magazin.bg")]
+    [InlineData("Vezi exemplu.online/pagina")]
     public void IsAllowed_RefusesPlatesPhonesAndLinks(string text) => PhotoDraftTextRules.IsAllowed(text).Should().BeFalse();
 
     [Theory]
@@ -209,5 +235,22 @@ public class PhotoDraftParserTests
     [InlineData("Gunoiul include moloz, saci, mobilă etc. și ocupă tot trotuarul.")]
     [InlineData("Stâlpul nr. 12 este înclinat, iar cablurile atârnă.")]
     [InlineData("Capacul lipsește; gura de canal este descoperită.")]
+    // A block, a manhole cover class, a pole and a year after letters that are also a county code
+    [InlineData("Blocul B 123 are fațada degradată.")]
+    [InlineData("Capacul clasa B125 din fontă este spart.")]
+    [InlineData("Stâlpul SB 1234 este înclinat.")]
+    [InlineData("Pe panou scrie IS 2024.")]
+    [InlineData("Lângă blocul B 12. Are gropi adânci.")]
+    [InlineData("Scara B 12 - din spate - are ușa ruptă.")]
+    [InlineData("Un Mercedes B 180 CDI pare abandonat.")]
+    [InlineData("Pe indicator scrie AR 24 ORE.")]
+    // Dates
+    [InlineData("Lucrare în perioada 01.03.2026-30.09.2026.")]
+    [InlineData("Lucrare în perioada 03/04/2026 – 30/09/2026.")]
+    [InlineData("Lucrare în perioada 03.04-05.06.2026.")]
+    [InlineData("Lucrare în perioada 2026-03-01 - 2026-04-01.")]
+    // Slashes and full stops that are not links
+    [InlineData("Viteza maximă este de 30 km/h, iar pietonii și/sau bicicliștii circulă pe carosabil.")]
+    [InlineData("Panoul nr.12/2026 este căzut, iar O.G.27/2002 nu este respectată.")]
     public void IsAllowed_AcceptsOrdinarySentences(string text) => PhotoDraftTextRules.IsAllowed(text).Should().BeTrue();
 }

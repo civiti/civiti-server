@@ -4,37 +4,76 @@ namespace Civiti.Infrastructure.Services.Claude;
 
 /// <summary>
 /// Finds text a draft must never carry: links, number plates and phone numbers. The prompt forbids
-/// them too, but a sign in a photo can still end up in the answer.
+/// them too, but a sign in a photo can still end up in the answer. A match empties the whole field, so
+/// the rules also have to let ordinary text through, such as "blocul B 123 are" or a period of dates.
 /// </summary>
 internal static partial class PhotoDraftTextRules
 {
     private const string Counties =
         "AB|AR|AG|BC|BH|BN|BT|BR|BV|BZ|CL|CS|CJ|CT|CV|DB|DJ|GL|GR|GJ|HR|HD|IL|IS|IF|MM|MH|MS|NT|OT|PH|SJ|SM|SB|SV|TR|TM|TL|VL|VS|VN|B";
 
-    internal static bool IsAllowed(string text) =>
-        !LinkRegex().IsMatch(text)
-        && !PlateRegex().IsMatch(text)
-        && !CompactPlateRegex().IsMatch(text)
-        && !PhoneRegex().IsMatch(text);
+    // What can follow "B 123 " and have the length of a plate's letters without being one: engine names
+    // and units in any case, and common words in lower case ("B 123 SUS" is a real kind of plate).
+    private const string Ordinary =
+        "(?i:CDI|CGI|CRD|DCI|GDI|GTD|GTI|HDI|JTD|SDI|TCE|TDI|TSI|VTI|ANI|BUC|LEI|MIN|ORE)"
+        + "|ale|alb|apt|are|azi|bis|cad|cam|cea|cei|cel|cum|dar|des|din|est|etc|fac|fie|gri|iar|jos|loc|lui|mai|mic|noi|nou|par|per|pot|sau|sub|sud|sus|tot|vor";
 
-    // Addresses with or without a scheme, and e-mail addresses. The endings are lower or upper case
-    // only, so a missing space after a full stop ("trotuar.Eu") is not read as a site.
-    [GeneratedRegex(@"(?i:https?://|www\.)|[\p{L}\p{N}-]\.(?:ro|com|net|org|eu|info|app|gov|edu|RO|COM|NET|ORG|EU|INFO|APP|GOV|EDU)(?![\p{L}\p{N}])|\S@\S")]
+    private const string Start = @"(?<![\p{L}\p{N}])";
+    private const string End = @"(?![\p{L}\p{N}])";
+    private const string Separators = @"[\s.\-]{0,3}";
+
+    internal static bool IsAllowed(string text)
+    {
+        if (LinkRegex().IsMatch(text))
+        {
+            return false;
+        }
+
+        var plain = SpaceRegex().Replace(SeparatorRegex().Replace(text, "-"), " ");
+        return !PlateRegex().IsMatch(plain)
+            && !SpecialPlateRegex().IsMatch(plain)
+            && !PhoneRegex().IsMatch(DateRegex().Replace(plain, ";"));
+    }
+
+    // Dashes of any kind, slashes and middle dots, all used between the parts of a plate or a phone number.
+    [GeneratedRegex(@"[\p{Pd}\u2212/\\\u2044\u2215·•‧∙⋅_]")]
+    private static partial Regex SeparatorRegex();
+
+    // Non-breaking and other wide or narrow spaces, and characters without width.
+    [GeneratedRegex(@"[\p{Zs}\p{Cf}]")]
+    private static partial Regex SpaceRegex();
+
+    // Addresses with or without a scheme, e-mail addresses, and any "word.xx/path". The endings are
+    // lower or upper case only, so a missing space after a full stop ("trotuar.Eu") is not read as a site.
+    [GeneratedRegex(
+        @"(?i:https?://|www\.)|\S@\S"
+        + @"|[\p{L}\p{N}-]\.(?:ro|com|net|org|eu|info|app|gov|edu|md|bg|ly|me|gl|RO|COM|NET|ORG|EU|INFO|APP|GOV|EDU|MD|BG|LY|ME|GL)" + End
+        + @"|[\p{L}\p{N}-]\.(?:[a-z]{2,}|[A-Z]{2,})/\S")]
     private static partial Regex LinkRegex();
 
-    // Upper case and known county codes only: "de 10 ani" and "pe 15 mai" have the shape of a plate.
-    // In order: B 123 ABC and CJ-12-ABC; red temporary plates, B 012345 (three digits after DJ are left
-    // out, DJ 101 is a county road); diplomatic plates, CD 123 456; and Bulgarian plates, CB 1234 AB,
-    // which are common on Romanian streets.
-    [GeneratedRegex(@"(?<![\p{L}\p{N}])(?:(?:" + Counties + @")[\s.\-–]{0,3}\d{2,3}[\s.\-–]{0,3}[A-Z]{3}|(?!DJ[\s\-–]?\d{3}(?!\d))(?:" + Counties + @")[\s\-–]?\d{3,6}|(?:CD|TC|CO)[\s\-–]?\d{3}[\s\-–]?\d{3}|[A-Z]{1,2}[\s\-–]?\d{4}[\s\-–]?[A-Z]{2})(?![\p{L}\p{N}])")]
+    // B 123 ABC, CJ-12-ABC, b123abc. Not a plate: an ordinary word after a space, and a new sentence
+    // ("lângă blocul B 12. Are gropi").
+    [GeneratedRegex(
+        Start + "(?i:" + Counties + ")" + Separators + @"\d{2,3}"
+        + @"(?!\.\s+[A-Z][a-z]|[\s.\-]*\s(?:" + Ordinary + ")" + End + ")"
+        + Separators + "[A-Za-z]{3}" + End, RegexOptions.CultureInvariant)]
     private static partial Regex PlateRegex();
 
-    // The same plate written without spaces is safe to match in any case: "b123abc", "cj-12-abc".
-    [GeneratedRegex(@"(?<![\p{L}\p{N}])(?i:" + Counties + @")[.\-–]?\d{2,3}[.\-–]?[A-Za-z]{3}(?![\p{L}\p{N}])")]
-    private static partial Regex CompactPlateRegex();
+    // In order: red temporary plates, B 012345, which start with 0 or have six digits (SB 1234 can be the
+    // number of a pole); diplomatic plates, CD 123 456; and Bulgarian plates, CB 1234 AB, which are common
+    // on Romanian streets. Upper case only.
+    [GeneratedRegex(
+        Start + "(?:(?:" + Counties + ")" + Separators + @"(?:0\d{2,5}|\d{6})"
+        + @"|(?:CD|TC|CO)[\s\-]?\d{3}[\s\-]?\d{3}"
+        + @"|[A-Z]{1,2}[\s\-]?\d{4}[\s\-]?[A-Z]{2})" + End)]
+    private static partial Regex SpecialPlateRegex();
+
+    // Taken out before looking for phone numbers: 01.03.2026-30.09.2026 has the digits of one.
+    [GeneratedRegex(@"(?<!\d)(?:\d{1,2}[.\-]\d{1,2}[.\-](?:19|20)\d{2}|(?:19|20)\d{2}-\d{2}-\d{2})(?!\d)")]
+    private static partial Regex DateRegex();
 
     // Ten digits starting with 0, or an international number, with any usual separators. Shorter
     // numbers (112, a bus line) are not phone numbers of a person.
-    [GeneratedRegex(@"(?<!\d)0[2-9](?:[\s.\-–/()]{0,3}\d){8}(?!\d)|(?:\+|(?<!\d)00)[1-9](?:[\s.\-–/()]{0,3}\d){8,14}(?!\d)")]
+    [GeneratedRegex(@"(?<!\d)0[2-9](?:[\s.\-()]{0,3}\d){8}(?!\d)|(?:\+|(?<!\d)00)[1-9](?:[\s.\-()]{0,3}\d){8,14}(?!\d)")]
     private static partial Regex PhoneRegex();
 }
