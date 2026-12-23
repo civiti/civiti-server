@@ -8,8 +8,12 @@ namespace Civiti.Infrastructure.Services.Places;
 /// <param name="Coverage">How much of the name was typed, 0 to 1.</param>
 /// <param name="IsOldName">Whether it was a former name that matched.</param>
 /// <param name="NamesLandmark">Whether a word such as "parcul" or "metrou" was typed and matched.</param>
+/// <param name="IsWhole">Whether the name and the words typed are the same, up to the street type.</param>
+/// <param name="ReadsOneAsNumeral">Whether a typed 1 was taken for the "I" of "Carol I".</param>
+/// <param name="NumbersLeftOut">How many of the numbers typed are neither in the name nor the house number.</param>
 internal readonly record struct NameMatch(
-    int Entry, float Score, float Quality, float Coverage, string Name, bool IsOldName, bool NamesLandmark);
+    int Entry, float Score, float Quality, float Coverage, string Name, bool IsOldName = false,
+    bool NamesLandmark = false, bool IsWhole = false, bool ReadsOneAsNumeral = false, int NumbersLeftOut = 0);
 
 /// <summary>
 /// Finds names by the words typed, in any order, unfinished or with a typing mistake. There are only
@@ -20,7 +24,8 @@ internal sealed class NameIndex
     /// <param name="Entry">Which street or landmark this is a name of.</param>
     private readonly record struct Name(int Entry, string Text, int Start, int Count, float Weight, bool IsAlias, bool IsOld);
 
-    private readonly record struct Word(int Token, float Weight, bool IsStreetType);
+    /// <param name="IsNumeral">The "I" of "Carol I", which people also type as 1.</param>
+    private readonly record struct Word(int Token, float Weight, bool IsStreetType, bool IsNumeral);
 
     private readonly List<Name> _names = [];
     private readonly List<Word> _words = [];
@@ -43,7 +48,9 @@ internal sealed class NameIndex
                 _uses.Add(0);
             }
             _uses[token]++;
-            _words.Add(new Word(token, 0, i == 0 && PlaceText.RoleOf(words[i]) == WordRole.StreetType));
+            // Not the initial in "Mihail I. Eustatiu" or "I. L. Caragiale".
+            var isNumeral = words[i] == "i" && i > 0 && words[i - 1].Length > 2 && (i == words.Count - 1 || words[i + 1] == "al");
+            _words.Add(new Word(token, 0, i == 0 && PlaceText.RoleOf(words[i]) == WordRole.StreetType, isNumeral));
         }
         _names.Add(new Name(entry, text, start, words.Count, 0, isAlias, isOld));
     }
@@ -98,11 +105,12 @@ internal sealed class NameIndex
         {
             found[i] = cache.Get(typed[i], this);
         }
+        int[] longestFirst = [.. Enumerable.Range(0, typed.Length).OrderByDescending(i => typed[i].Text.Length)];
 
         List<NameMatch> matches = [];
         foreach (Name name in _names)
         {
-            if (Score(name, reading, found, lenient) is { } match)
+            if (CanMatch(name, reading, found, lenient) && Score(name, reading, found, longestFirst, lenient) is { } match)
             {
                 matches.Add(match);
             }
@@ -110,38 +118,87 @@ internal sealed class NameIndex
         return matches;
     }
 
-    private NameMatch? Score(Name name, Reading reading, Closeness[][] found, bool lenient)
+    /// <summary>Most names have nothing to do with the query; this finds out at the first word.</summary>
+    private bool CanMatch(Name name, Reading reading, Closeness[][] found, bool lenient)
     {
         TypedWord[] typed = reading.Words;
+        var any = false;
+        for (var i = 0; i < typed.Length; i++)
+        {
+            var fits = false;
+            for (var w = 0; w < name.Count && !fits; w++)
+            {
+                fits = Compare(typed[i], found[i], _words[name.Start + w]).Quality > 0;
+            }
+            any |= fits;
+            if (!fits && !lenient && typed[i].Role == WordRole.Name)
+            {
+                return false;
+            }
+        }
+        return any;
+    }
+
+    private static Closeness Compare(TypedWord typed, Closeness[] found, Word word) =>
+        word.IsNumeral && typed.Text == "1" ? new Closeness(1, 1) : found[word.Token];
+
+    /// <summary>
+    /// Gives every typed word its own word of the name, or -1. Words spelled exactly come first, then the
+    /// longest: "george" is also the start of "Georgescu", which "george georgescu" needs for itself.
+    /// </summary>
+    private void Pair(Name name, TypedWord[] typed, Closeness[][] found, int[] longestFirst, Span<int> pairs)
+    {
+        pairs.Fill(-1);
         uint used = 0;
+        for (var pass = 0; pass < 2; pass++)
+        {
+            var onlyExact = pass == 0;
+            foreach (var i in longestFirst)
+            {
+                if (pairs[i] >= 0)
+                {
+                    continue;
+                }
+                var bestValue = 0f;
+                for (var w = 0; w < name.Count && w < 32; w++)
+                {
+                    Word word = _words[name.Start + w];
+                    if ((used & 1u << w) != 0 || onlyExact && _tokens[word.Token] != typed[i].Text)
+                    {
+                        continue;
+                    }
+                    // The small constant lets a street type or an initial be matched when nothing better is.
+                    var value = Compare(typed[i], found[i], word).Quality * (word.Weight + 0.05f);
+                    if (value > bestValue)
+                    {
+                        (pairs[i], bestValue) = (w, value);
+                    }
+                }
+                if (pairs[i] >= 0)
+                {
+                    used |= 1u << pairs[i];
+                }
+            }
+        }
+    }
+
+    private NameMatch? Score(Name name, Reading reading, Closeness[][] found, int[] longestFirst, bool lenient)
+    {
+        TypedWord[] typed = reading.Words;
+        Span<int> pairs = stackalloc int[typed.Length];
+        Pair(name, typed, found, longestFirst, pairs);
+
         float matchedWeight = 0, quality = 0, covered = 0, adjustment = 0;
-        int previous = -1, missed = 0, missedLetters = 0, matchedLetters = 0;
+        int previous = -1, missed = 0, missedLetters = 0, matchedLetters = 0, numbersLeftOut = 0;
         bool inOrder = true, onlyTypes = true, typeMatched = false, namesLandmark = false, isUnfinished = false;
-        var hasType = name.Count > 0 && _words[name.Start].IsStreetType;
+        bool hasType = name.Count > 0 && _words[name.Start].IsStreetType, readsOneAsNumeral = false;
 
         for (var i = 0; i < typed.Length; i++)
         {
             WordRole role = typed[i].Role;
             onlyTypes &= role == WordRole.StreetType;
 
-            var best = -1;
-            var bestValue = 0f;
-            for (var w = 0; w < name.Count && w < 32; w++)
-            {
-                if ((used & 1u << w) != 0)
-                {
-                    continue;
-                }
-                Word word = _words[name.Start + w];
-                // The small constant lets a street type or an initial be matched when nothing better is.
-                var value = found[i][word.Token].Quality * (word.Weight + 0.05f);
-                if (value > bestValue)
-                {
-                    (best, bestValue) = (w, value);
-                }
-            }
-
-            if (best < 0)
+            if (pairs[i] < 0)
             {
                 switch (role)
                 {
@@ -154,16 +211,21 @@ internal sealed class NameIndex
                     case WordRole.StreetType:
                         adjustment -= hasType ? 14 : 5;
                         break;
-                    default:
-                        if (!lenient || typed[i].IsNumeric && i < reading.AfterNumber)
+                    case WordRole.Name when !lenient:
+                        return null;
+                    case WordRole.Name when typed[i].IsNumeric:
+                        // Only what directly follows the house number can be a block or a flat: "14 3", "14/3".
+                        if (i != reading.AfterNumber + numbersLeftOut)
                         {
                             return null;
                         }
-                        if (typed[i].IsMisspelledRank)
-                        {
-                            adjustment -= 8;
-                            break;
-                        }
+                        numbersLeftOut++;
+                        adjustment -= 22;
+                        break;
+                    case WordRole.Name when typed[i].IsMisspelledRank:
+                        adjustment -= 8;
+                        break;
+                    default:
                         missed++;
                         missedLetters += typed[i].Text.Length;
                         break;
@@ -171,11 +233,16 @@ internal sealed class NameIndex
                 continue;
             }
 
-            used |= 1u << best;
-            inOrder &= best > previous;
-            previous = best;
-            Word hit = _words[name.Start + best];
-            Closeness closeness = found[i][hit.Token];
+            var isBefore = pairs[i] < previous;
+            // "15 noiembrie 19" is not number 15 on "19 Noiembrie".
+            if (isBefore && typed[i].IsNumeric && reading.Number is not null)
+            {
+                return null;
+            }
+            inOrder &= !isBefore;
+            previous = pairs[i];
+            Word hit = _words[name.Start + pairs[i]];
+            Closeness closeness = Compare(typed[i], found[i], hit);
             if (hit.IsStreetType)
             {
                 typeMatched = true;
@@ -187,12 +254,15 @@ internal sealed class NameIndex
             matchedLetters += typed[i].Text.Length;
             isUnfinished = typed[i].CanBeUnfinished && closeness.Completeness < 1;
             namesLandmark |= closeness is { Quality: > 0.9f, Completeness: > 0.7f } && PlaceText.IsLandmarkWord(_tokens[hit.Token]);
+            readsOneAsNumeral |= hit.IsNumeral && typed[i].IsNumeric;
         }
 
         if (matchedWeight == 0)
         {
             // "strada" alone lists streets; "strada xyz" must not.
-            return onlyTypes && typeMatched ? new NameMatch(name.Entry, 30, 1, 0, name.Text, name.IsOld, false) : null;
+            return onlyTypes && typeMatched
+                ? new NameMatch(name.Entry, 30, 1, 0, name.Text, name.IsOld)
+                : null;
         }
         quality /= matchedWeight;
         if (missed > 0 && (missedLetters > matchedLetters || quality < 0.7f))
@@ -208,7 +278,8 @@ internal sealed class NameIndex
         score += typeMatched ? 6 : 0;
         score += inOrder ? 2 : 0;
         score -= name.IsOld ? 8 : name.IsAlias ? 1 : 0;
-        return new NameMatch(name.Entry, score, quality, coverage, name.Text, name.IsOld, namesLandmark);
+        return new NameMatch(name.Entry, score, quality, coverage, name.Text, name.IsOld, namesLandmark,
+            IsWhole: quality > 0.97f && coverage > 0.97f && adjustment > -5 && missed == 0, readsOneAsNumeral, numbersLeftOut);
     }
 
     /// <summary>How close a typed word is to a word of the index.</summary>

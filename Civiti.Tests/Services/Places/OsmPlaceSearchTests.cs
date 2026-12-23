@@ -51,6 +51,12 @@ public class OsmPlaceSearchTests(OsmPlaceSearchTests.Shipped shipped) : IClassFi
     [InlineData("resita 14", "Strada Reșița 14", "Sector 4")]
     [InlineData("13 septembrie 90", "Calea 13 Septembrie 90", "Sector 5")]
     [InlineData("sos stefan cel mare 30", "Șoseaua Ștefan cel Mare 30", "Sector 2")]
+    [InlineData("nicolae nicoleanu 30", "Strada Nicolae Nicoleanu 30", "Sector 1")]
+    [InlineData("daniel danielopolu 10", "Strada Daniel Danielopolu 10", "Sector 1")]
+    [InlineData("ferdinand 1 20", "Bulevardul Ferdinand I 20", "Sector 2")]
+    [InlineData("Bulevardul 1 Decembrie 1918 – 12", "Bulevardul 1 Decembrie 1918 nr. 12", "Sector 3")]
+    [InlineData("Str Resita nr 14 cod postal 040123", "Strada Reșița 14", "Sector 4")]
+    [InlineData("Strada Reșița 14, Municipiul București", "Strada Reșița 14", "Sector 4")]
     public async Task Should_Find_Real_Addresses(string text, string label, string district)
     {
         PlaceSuggestion first = (await shipped.Places.SuggestAsync(text)).Items[0];
@@ -70,6 +76,43 @@ public class OsmPlaceSearchTests(OsmPlaceSearchTests.Shipped shipped) : IClassFi
         west.District.Should().Be("Sector 1");
         west.Label.Should().Be(first.Label).And.Be("Bulevardul Dacia 115");
         (first.IsExact || west.IsExact).Should().BeFalse();
+    }
+
+    /// <summary>All 5,000 names take seconds; these are the hard ones and one in ten of the others.</summary>
+    [Fact]
+    public async Task Should_Find_Every_Street_By_Its_Own_Name()
+    {
+        string[] names = [.. PlaceData.LoadEmbedded().Streets.Select(s => s.Name).Distinct()
+            .Where((name, i) => i % 10 == 0 || PlaceText.Words(name) is var words
+                && words.Any(w => w.Any(char.IsDigit) || words.Any(other => other != w && other.StartsWith(w))))];
+
+        foreach (var name in names)
+        {
+            (await shipped.Places.SuggestAsync(name)).Items.Select(s => s.Label).Should().Contain(name);
+        }
+    }
+
+    [Fact]
+    public async Task Should_Take_The_Last_Number_After_Every_Name_That_Looks_Like_One()
+    {
+        string[] names = [.. PlaceData.LoadEmbedded().Streets.Select(s => s.Name).Distinct()
+            .Where(name => name.Any(char.IsDigit) || name.EndsWith(" I"))];
+        names.Should().Contain(["Bulevardul Carol I", "Bulevardul 1 Mai", "Bulevardul Anul 1864"]).And.HaveCountLessThan(30,
+            "a house number in a street name is for the build script to take out");
+
+        foreach (var name in names.Concat(names.Where(n => n.EndsWith(" I")).Select(n => n[..^1] + "1")))
+        {
+            foreach (var separator in (string[])[" ", ", ", " nr. ", "-", " - ", "–", "/"])
+            {
+                foreach (var number in (string[])["1", "12", "20", "99"])
+                {
+                    var text = name + separator + number;
+                    List<PlaceSuggestion> items = (await shipped.Places.SuggestAsync(text, limit: IPlaceSearch.MaxLimit)).Items;
+                    items.Should().Contain(s => s.Kind == PlaceKinds.Address && s.Label.EndsWith(" " + number), text);
+                    items.Should().NotContain(s => s.IsExact && !s.Label.EndsWith(" " + number), text);
+                }
+            }
+        }
     }
 
     [Fact]

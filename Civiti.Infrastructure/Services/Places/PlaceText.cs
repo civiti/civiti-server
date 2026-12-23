@@ -142,8 +142,8 @@ internal static class PlaceText
     }
 
     /// <summary>
-    /// Lower case without diacritics. Done by hand because the runtime image may run without ICU, and
-    /// because both ş/ţ (cedilla) and ș/ț (comma) have to end up the same.
+    /// Lower case without diacritics, every dash a hyphen. Done by hand because the runtime image may
+    /// run without ICU, and because both ş/ţ (cedilla) and ș/ț (comma) have to end up the same.
     /// </summary>
     public static string Plain(string text)
     {
@@ -172,6 +172,7 @@ internal static class PlaceText
                 'ł' => 'l',
                 'ğ' => 'g',
                 'ř' => 'r',
+                >= '\u2010' and <= '\u2015' or '\u2212' => '-',
                 _ => c
             });
         }

@@ -20,9 +20,10 @@ internal sealed record TypedWord(string Text, string[] FullForms, bool CanBeUnfi
     public bool IsNumeric { get; } = char.IsDigit(Text[0]);
 
     /// <summary>A word that may be missing from the name without making it another street.</summary>
-    public WordRole Role { get; } = Text is "bucuresti" or "bucharest" or "romania"
-        ? WordRole.Filler
+    public WordRole Role { get; } = IsCity(Text) ? WordRole.Filler
         : FullForms.Length > 0 ? PlaceText.RoleOf(FullForms[0]) : PlaceText.RoleOf(Text);
+
+    public static bool IsCity(string word) => word is "bucuresti" or "bucharest" or "romania";
 }
 
 /// <summary>One way to read a query: which words are the name and which one, if any, is the number.</summary>
@@ -31,11 +32,13 @@ internal sealed record TypedWord(string Text, string[] FullForms, bool CanBeUnfi
 /// Set when "nr" says that the number is a house number: "Școala nr. 5" is still a name.
 /// </param>
 /// <param name="AfterNumber">
-/// The first of the words typed after the house number. Digits before it, or all digits when there is
-/// no house number, must be in the name: a number that somebody typed is never left out in silence.
+/// The first of the words typed after the house number. All other digits must be in the name: a number
+/// that somebody typed is never left out in silence.
 /// </param>
+/// <param name="SplitsRange">Set when "1-20" is read as number 20 on a street that ends in 1.</param>
 internal sealed record Reading(
-    TypedWord[] Words, TypedNumber? Number, float Penalty, bool LandmarksOnly = false, int AfterNumber = int.MaxValue);
+    TypedWord[] Words, TypedNumber? Number, float Penalty, bool LandmarksOnly = false, int AfterNumber = int.MaxValue,
+    bool SplitsRange = false);
 
 /// <summary>
 /// Reads typed text. A number is not decided here: in "13 septembrie 90" and "1 decembrie 1918" only
@@ -43,11 +46,10 @@ internal sealed record Reading(
 /// </summary>
 internal sealed partial class PlaceQuery
 {
-    private static readonly HashSet<string> UnitWords =
-    [
-        "bl", "bloc", "blocul", "sc", "scara", "et", "etaj", "etajul", "ap", "apart", "apartament", "apartamentul",
-        "corp", "corpul", "interfon", "int", "cam", "camera", "tronson", "tr", "parter", "lot"
-    ];
+    private const string Units = "bl|bloc|blocul|sc|scara|et|etaj|etajul|ap|apart|apartament|apartamentul|"
+        + "corp|corpul|interfon|int|cam|camera|tronson|tr|parter|lot";
+
+    private static readonly HashSet<string> UnitWords = [.. Units.Split('|')];
 
     private const int MaxNumbersTried = 4;
 
@@ -70,11 +72,10 @@ internal sealed partial class PlaceQuery
 
     public static PlaceQuery Parse(string text)
     {
-        var plain = PlaceText.Plain(text);
-        // "49 - 53" is one number
-        plain = SpacedRange().Replace(plain, "$1-$2");
-        // "14/3" is flat or block 3 at number 14
-        plain = NumberAndUnit().Replace(plain, "$1");
+        var plain = PostcodeAndCity().Replace(PlaceText.Plain(text), " ");
+        plain = UnitWithSlash().Replace(plain, "$1"); // "bl. M5/3"
+        // "49 - 53" is one number, "1918 - 12" is the end of a name and a number.
+        plain = TwoNumbers().Replace(plain, pair => IsRange(pair) ? $"{pair.Groups[1]}-{pair.Groups[3]}" : $"{pair.Groups[1]} {pair.Groups[3]}");
         // Somebody who is still typing did not finish the last word.
         var unfinished = plain.Length > 0 && char.IsLetterOrDigit(plain[^1]);
 
@@ -123,40 +124,51 @@ internal sealed partial class PlaceQuery
                 && (words[i + 1] == "bis" || words[i + 1] is [>= 'a' and <= 'z']);
             if (hasSuffix)
             {
-                Add(i, 2);
+                Add(words, i, 2);
             }
-            Add(i, 1);
+            Add(words, i, 1);
+            // "carol 1-20" is number 20 on Carol I
+            if (forced < 0 && words[i].Split('-') is [var first, var second])
+            {
+                Add([.. words[..i], first, second, .. words[(i + 1)..]], i + 1, 1, splitsRange: true);
+            }
         }
-        Add(-1, 0);
+        Add(words, -1, 0);
 
         return new PlaceQuery(readings, sector);
 
-        void Add(int at, int length)
+        void Add(List<string> from, int at, int length, bool splitsRange = false)
         {
             List<TypedWord> name = [];
             var nameAfter = 0;
-            for (var i = 0; i < words.Count; i++)
+            for (var i = 0; i < from.Count; i++)
             {
                 if (i >= at && i < at + length)
                 {
                     continue;
                 }
-                var isLast = unfinished && i == words.Count - 1;
-                name.Add(new TypedWord(words[i], PlaceText.FullForms(words[i]), isLast));
+                var isLast = unfinished && i == from.Count - 1;
+                name.Add(new TypedWord(from[i], PlaceText.FullForms(from[i]), isLast));
                 if (at >= 0 && i > at)
                 {
                     nameAfter++;
                 }
             }
-            if (name.Count == 0 || at >= 0 && name.All(w => w.Role is WordRole.StreetType or WordRole.Filler))
+            // "strada 5": the number has to be part of the name. In "strada bucuresti 5" the city is the name.
+            if (name.Count == 0 || at >= 0 && name.All(w => w.Role is WordRole.StreetType or WordRole.Filler)
+                && !(at > 0 && TypedWord.IsCity(from[at - 1])))
             {
-                return; // "strada 5": the number has to be part of the name
+                return;
             }
-            TypedNumber? number = at < 0 ? null : ParseNumber(string.Concat(words.Skip(at).Take(length)));
+            TypedNumber? number = at < 0 ? null : ParseNumber(string.Concat(from.Skip(at).Take(length)));
             readings.Add(new Reading([.. name], number, nameAfter == 0 ? 0 : 4,
-                LandmarksOnly: at < 0 && numbers > 0 && forced >= 0, AfterNumber: at < 0 ? int.MaxValue : at));
+                LandmarksOnly: at < 0 && numbers > 0 && forced >= 0, AfterNumber: at < 0 ? int.MaxValue : at, splitsRange));
         }
     }
+
+    /// <summary>The same limit as in scripts/build-places-data.py.</summary>
+    private static bool IsRange(Match pair) =>
+        Math.Abs(int.Parse(pair.Groups[2].Value) - int.Parse(pair.Groups[4].Value)) <= 100;
 
     /// <summary>Block, staircase, floor and flat say nothing about the place on the map.</summary>
     private static List<string> DropUnits(List<string> parts, ref int forced)
@@ -184,10 +196,6 @@ internal sealed partial class PlaceQuery
                     i++;
                     continue;
                 }
-            }
-            if (part.Length == 6 && part.All(char.IsDigit))
-            {
-                continue; // postcode
             }
             sawNumber |= char.IsDigit(part[0]) && words.Count > 0;
             words.Add(part);
@@ -240,9 +248,14 @@ internal sealed partial class PlaceQuery
     [GeneratedRegex("^([0-9]{1,4})(?!bis$)([a-z]{3,})$")]
     private static partial Regex NumberThenWord();
 
-    [GeneratedRegex("(?<![0-9])([0-9]{1,4}[a-z]?)/[0-9]{1,4}(?![0-9])")]
-    private static partial Regex NumberAndUnit();
+    [GeneratedRegex(@"(?<![0-9])(([0-9]{1,4})[a-z]?)\s*-\s*(([0-9]{1,4})[a-z]?)(?![0-9])")]
+    private static partial Regex TwoNumbers();
 
-    [GeneratedRegex(@"(?<![0-9])([0-9]{1,4}[a-z]?)\s*[-–]\s*([0-9]{1,4}[a-z]?)(?![0-9])")]
-    private static partial Regex SpacedRange();
+    [GeneratedRegex($@"(\b({Units})\b[\s.]*[a-z]{{0,2}}[0-9]{{1,4}}[a-z]?)/[0-9a-z]{{1,4}}")]
+    private static partial Regex UnitWithSlash();
+
+    /// <summary>"cod poștal 040123", "CP 040123", a postcode alone, and the first word of "Municipiul București".</summary>
+    [GeneratedRegex(@"\bcod(ul)?[\s.]+postal\b[\s:.]*[0-9]*|(\b(cod|c\.?\s?p)[\s:.]*)?(?<![0-9])[0-9]{6}(?![0-9])"
+        + @"|\b(municipiul|mun|orasul|oras|localitatea|loc|judetul|jud)\b[\s.]*(?=bucur)")]
+    private static partial Regex PostcodeAndCity();
 }

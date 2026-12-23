@@ -17,6 +17,11 @@ public class PlaceSuggestTests
     [InlineData("lunga nr5")]
     [InlineData("Strada Lungă 5, bl. V6, sc. 2, ap. 14, Sector 1, București")]
     [InlineData("str lumga 5")]
+    [InlineData("Strada Lungă 5, cod poștal 040123, Municipiul București")]
+    [InlineData("str lunga nr 5 cod postal 040123")]
+    [InlineData("Lungă 5, CP 040123, mun. Bucuresti")]
+    [InlineData("lunga 5, 040123 oras bucuresti")]
+    [InlineData("lunga 5 bl. M5/3 ap 4")]
     public void Should_Find_An_Address_However_It_Is_Typed(string text)
     {
         PlaceSuggestion first = Suggest(text)[0];
@@ -70,6 +75,61 @@ public class PlaceSuggestTests
     public void Should_Tell_The_House_Number_From_Digits_In_The_Name(string text, string expected)
     {
         Suggest(text)[0].Label.Should().Be(expected);
+    }
+
+    public static TheoryData<string, string> NamesThatEndLikeANumber()
+    {
+        TheoryData<string, string> cases = [];
+        foreach (var separator in (string[])[" ", ", ", " nr. ", "-", " - ", "–", " — ", "/"])
+        {
+            cases.Add($"1 decembrie 1918{separator}12", "Bulevardul 1 Decembrie 1918 nr. 12");
+            cases.Add($"Bulevardul Carol I{separator}20", "Bulevardul Carol I 20");
+            cases.Add($"carol 1{separator}20", "Bulevardul Carol I 20");
+            cases.Add($"carol 1{separator}1", "Bulevardul Carol I 1");
+        }
+        return cases;
+    }
+
+    [Theory]
+    [MemberData(nameof(NamesThatEndLikeANumber))]
+    public void Should_Take_The_Last_Number_However_It_Is_Set_Apart(string text, string expected)
+    {
+        List<PlaceSuggestion> suggestions = Suggest(text);
+
+        suggestions[0].Label.Should().Be(expected);
+        suggestions[0].IsExact.Should().BeTrue();
+        suggestions.Should().NotContain(s => s.IsExact && s.Label != expected);
+    }
+
+    [Theory]
+    [InlineData("carol 1")] // the king or the house
+    [InlineData("bd carol 1")]
+    public void Should_Offer_Both_When_A_One_Can_Be_The_Name_Or_The_House(string text)
+    {
+        Suggest(text).Select(s => s.Label).Should().BeEquivalentTo("Bulevardul Carol I", "Bulevardul Carol I 1");
+    }
+
+    [Theory]
+    [InlineData("1 iunie 7")] // there is only an 11 Iunie
+    [InlineData("10 iunie 7")]
+    [InlineData("12 decembrie 1989 47")]
+    [InlineData("90 septembrie 7")]
+    [InlineData("lunga 5 noiembrie 9")]
+    public void Should_Not_Use_An_Earlier_Number_Instead_Of_The_Last(string text)
+    {
+        var last = text[text.LastIndexOf(' ')..];
+        Suggest(text).Should().NotContain(s => s.Kind == PlaceKinds.Address && !s.Label.EndsWith(last));
+    }
+
+    [Theory]
+    [InlineData("george georgescu")]
+    [InlineData("georgescu george")]
+    [InlineData("george georges")]
+    [InlineData("geo georgescu")]
+    public void Should_Find_A_Name_With_Two_Words_That_Start_The_Same(string text)
+    {
+        Suggest(text)[0].Label.Should().Be("Strada George Georgescu");
+        Suggest($"{text} 5")[0].Should().Match<PlaceSuggestion>(s => s.Label == "Strada George Georgescu 5" && s.IsExact);
     }
 
     [Fact]

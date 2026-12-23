@@ -33,6 +33,9 @@ internal static class SmallCity
             {
                 Aliases = [new StreetAlias("Bulevardul Constructorilor", IsOld: true)]
             },
+            Street("Strada George Georgescu", 2, [(44.485, 26.12), (44.485, 26.13)], Number(5, 44.4852, 26.125)),
+            Street("Bulevardul Carol I", 2, [(44.48, 26.12), (44.48, 26.14)],
+                Number(1, 44.4802, 26.121), Number(12, 44.4798, 26.130), Number(20, 44.4798, 26.135)),
             // Number 5 is between 3 and 7 and once more 3 km west of them; 9 has two entrances 40 m apart.
             Street("Strada Stejarilor", 2, [(44.49, 26.11), (44.49, 26.16)],
                 Number(5, 44.4902, 26.112), Number(3, 44.4902, 26.149), Number(5, 44.4902, 26.150),

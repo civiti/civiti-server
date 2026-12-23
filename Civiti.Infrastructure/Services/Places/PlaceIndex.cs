@@ -55,7 +55,7 @@ internal sealed class PlaceIndex
 
     // --- search ---
 
-    private sealed record Candidate(int Entry, TypedNumber? Typed, FoundNumber? Number, NameMatch Match, float Score);
+    private sealed record Candidate(int Entry, FoundNumber? Number, NameMatch Match, float Score, bool SplitsRange);
 
     public List<PlaceSuggestion> Suggest(string text, GeoPoint? near, int limit)
     {
@@ -71,16 +71,16 @@ internal sealed class PlaceIndex
         DropUnlikely(candidates);
 
         List<PlaceSuggestion> results = [];
-        Dictionary<int, float> shown = [];
+        Dictionary<int, Candidate> shown = [];
         foreach (Candidate candidate in candidates
                      .OrderByDescending(c => c.Score)
                      .ThenByDescending(c => ImportanceOf(c.Entry))
                      .ThenBy(c => c.Entry))
         {
-            // The same street with and without the number, or found by its old and its current name.
-            // Both only when it is a close call, as in "1 decembrie 19" on the way to 1918.
-            if (shown.TryGetValue(candidate.Entry, out var better)
-                && (better - candidate.Score > 12 || results.Any(r => IsSame(r, candidate))))
+            // The same street with and without the number, only when it is a close call, as in
+            // "1 decembrie 19" on the way to 1918. Never with two numbers.
+            if (shown.TryGetValue(candidate.Entry, out Candidate? better)
+                && (better.Score - candidate.Score > 12 || (better.Number is null) == (candidate.Number is null)))
             {
                 continue;
             }
@@ -89,7 +89,7 @@ internal sealed class PlaceIndex
             {
                 continue;
             }
-            shown.TryAdd(candidate.Entry, candidate.Score);
+            shown.TryAdd(candidate.Entry, candidate);
             results.Add(suggestion);
             if (results.Count == limit)
             {
@@ -110,17 +110,26 @@ internal sealed class PlaceIndex
             candidates.RemoveAll(c => c.Match.Quality < 0.8f);
         }
 
-        // "1 decembrie 1918" is a whole street name, not number 1 on "Decembrie 1918".
-        HashSet<int> wholeNames = [.. candidates.Where(c => c.Number is null && c.Match is { Quality: > 0.97f, Coverage: > 0.97f }).Select(c => c.Entry)];
+        // A number is left out only when no name explains it: "carol 1/20/3" is not number 1.
+        var leftOut = candidates.Select(c => c.Match.NumbersLeftOut).DefaultIfEmpty(0).Min();
+        candidates.RemoveAll(c => c.Match.NumbersLeftOut > leftOut);
+        // "carol 1-20" is number 20 on Carol I, not the numbers 1 to 20 on another street.
+        if (candidates.Any(c => c.SplitsRange && c.Match.IsWhole))
+        {
+            candidates.RemoveAll(c => c.Number is not null && !c.SplitsRange);
+        }
+
+        // "1 decembrie 1918" is a whole street name, not number 1 on "Decembrie 1918". "carol 1" can be either.
+        HashSet<int> wholeNames = [.. candidates
+            .Where(c => c.Number is null && c.Match is { Quality: > 0.97f, Coverage: > 0.97f, ReadsOneAsNumeral: false })
+            .Select(c => c.Entry)];
         candidates.RemoveAll(c => c.Number is not null && wholeNames.Contains(c.Entry));
 
-        // The number is on the street that was typed; do not invent it on others with a longer name.
-        var known = candidates.Where(c => c.Number?.Fit == NumberFit.Exact).Select(c => c.Match.Coverage).DefaultIfEmpty(0).Max();
+        // The number is on the street that was typed, or in its name; do not invent it on others.
+        var known = candidates.Where(c => c.Number?.Fit == NumberFit.Exact || c.Number is null && c.Match is { IsWhole: true, ReadsOneAsNumeral: false })
+            .Select(c => c.Match.Coverage).DefaultIfEmpty(0).Max();
         candidates.RemoveAll(c => c.Number?.Fit is NumberFit.Unknown or NumberFit.FarOutside && c.Match.Coverage < known);
     }
-
-    private bool IsSame(PlaceSuggestion shown, Candidate candidate) =>
-        shown.Label == LabelOf(candidate.Entry, candidate.Number);
 
     private List<Candidate> Collect(PlaceQuery query, NameIndex.WordCache cache, GeoPoint? near, bool lenient)
     {
@@ -179,7 +188,7 @@ internal sealed class PlaceIndex
                     : DistanceTo(match.Entry, position);
                 score += (float)((8 + 12 * (1 - match.Coverage)) * Math.Exp(-distance / 2500));
             }
-            candidates.Add(new Candidate(match.Entry, reading.Number, number, match, score));
+            candidates.Add(new Candidate(match.Entry, number, match, score, reading.SplitsRange));
         }
         return candidates;
     }

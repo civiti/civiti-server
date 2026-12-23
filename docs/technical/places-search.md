@@ -60,17 +60,18 @@ Once or twice a year is enough: streets change slowly.
 
 ## How suggestions are found
 
-1. **Clean up**: lower case, no diacritics (comma or cedilla), punctuation out.
-2. **Split and expand**: "bd", "b-dul", "șos.", "p-ța" and the like become the street type; "sg maj", "gen", "dr" become the rank. "dr" stays both Doctor and Drumul. Block, staircase, floor, flat and postcode are dropped; "sector 4" is taken out and used as a preference.
-3. **Read the number in every possible way.** In "13 septembrie 90" and "1 decembrie 1918 12" only the street names tell which number is the house, so each reading is scored and the best one wins.
-4. **Compare every name.** Words may be in any order. A word matches when it is the same, the start of a longer word, the same word with another ending, or one typing mistake away (two from 8 letters). A rank or street type may be missing or wrong; any other word must match. Only if nothing is found, one unknown word is forgiven.
+1. **Clean up**: lower case, no diacritics (comma or cedilla), punctuation out, every kind of dash the same.
+2. **Split and expand**: "bd", "b-dul", "șos.", "p-ța" and the like become the street type; "sg maj", "gen", "dr" become the rank. "dr" stays both Doctor and Drumul. Block, staircase, floor, flat, postcode and "Municipiul" before București are dropped; "sector 4" is taken out and used as a preference.
+3. **Read the number in every possible way.** In "13 septembrie 90" and "1 decembrie 1918 12" only the street names tell which number is the house, so each reading is scored and the best one wins. "49-53" is one number; "1918-12" is two, because no building spans more than 100 numbers. "carol 1-20" can be both, and is number 20 when a name fits that.
+4. **Compare every name.** Words may be in any order, but a number in the name has to stand where it stands in the name: "15 noiembrie 19" is not on Strada 19 Noiembrie. Words spelled exactly are paired first, then the longest, so that in "george georgescu" each finds its own. A word matches when it is the same, the start of a longer word, the same word with another ending, or one typing mistake away (two from 8 letters). A typed 1 also matches the numeral in "Carol I". A rank or street type may be missing or wrong; any other word must match. Only if nothing is found, one unknown word is forgiven.
 5. **Rank**, in this order of weight: how much of the name was typed and how well it fits; whether the number exists on that street; distance to the given position; how long and important the street is. The shorter the text, the more the last two count. Streets come before landmarks unless the text names one ("parcul ...", "metrou ...").
 6. **Trim**: with a clear answer the guesses are left out, so the list can be shorter than the limit.
 
 A house number is never dropped or changed; a number that cannot be a house number (0, 14000) gives no
-suggestions unless it is part of a name. If the number is known, `isExact` is true. If not, the position
-is estimated between its neighbours, on the street, and `isExact` is false. A number inside a known
-range (51 in 49-53) counts as known.
+suggestions unless it is part of a name. Of two numbers after the name ("14/3", "14 3") the second is a
+flat, unless the first belongs to the name ("carol 1/20"). If the number is known, `isExact` is true. If
+not, the position is estimated between its neighbours, on the street, and `isExact` is false. A number
+inside a known range (51 in 49-53) counts as known.
 
 Some numbers are in the data more than once. When all copies are within 150 m they are entrances of one
 building or estate, and the most central one is used. When they are farther apart, `isExact` is false and
@@ -88,7 +89,7 @@ neighbouring numbers.
 
 ## Measured
 
-On the data of 2026-12-23, Release build, on a development machine:
+On the data above, Release build, on a development machine:
 
 | | |
 |---|---|
@@ -97,17 +98,19 @@ On the data of 2026-12-23, Release build, on a development machine:
 | One search | half within 0.5 ms, 95 of 100 within 3 ms |
 | 200 random streets of the official register, those that exist in OpenStreetMap | 185 of 185 first by name, 114 first and 154 among five from 5 letters |
 | 3 letters and a position within 1 km, 200 streets | 161 first, 196 among five |
-| 200 random addresses | 200 found exactly, first in the list |
+| All 5,183 street names, typed in full | every one among the five; first except for 10 that are in the data in two spellings |
+| 200 random addresses | 200 first in the list, 196 with `isExact`; the other 4 are numbers with copies more than 150 m apart |
+| Numbers with such copies | 811 of 131,315 |
 | One typing mistake, 200 streets | 198 first, 200 among five |
 | 200 random points on a street | 200 the same street; 193 when moved 5 m aside |
-| Estimated positions between two known numbers, by hiding 3,738 of them | half within 10 m, 95 of 100 within 69 m |
-| The same past the end of the known numbers, 254 of them | half within 20 m, 95 of 100 within 185 m |
+| Estimated positions between two known numbers, by hiding 3,702 of them | half within 10 m, 95 of 100 within 65 m |
+| The same past the end of the known numbers, 288 of them | half within 19 m, 95 of 100 within 120 m |
 
 ## Limits
 
 - It covers the six sectors only, not Ilfov.
-- It knows what OpenStreetMap knows. About 8 of 100 streets of the official register (2021) are missing or written differently, and 578 streets have no house numbers; there every number is an estimate.
-- One number can be on many buildings (89 in one new estate); the position is then the most central one.
+- It knows what OpenStreetMap knows. About 8 of 100 streets of the official register (2021) are missing or written differently, and 570 streets have no house numbers; there every number is an estimate.
+- One number can be on many buildings (61 in one new estate), so the position can be that of another building of the estate.
 - An estimate can be far off where the numbers on a street do not follow each other; that is why `isExact` is false.
 - Five letters are often not enough: up to a hundred streets can share them. A position helps more than another letter.
 - The sector comes from the point, not from the address. On a street that is itself the border the two sides are in different sectors, which is what `nearDistrictBorder` is for.
