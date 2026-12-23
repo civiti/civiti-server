@@ -47,6 +47,7 @@ does not know.
   "desiredOutcome": "Eliberarea trotuarului și montarea unor stâlpișori care să împiedice parcarea.",
   "communityImpact": "Pietonii, mai ales părinții cu cărucioare, pot fi nevoiți să meargă pe carosabil.",
   "confidence": {
+    "problemType": "high",
     "category": "high",
     "urgency": "medium",
     "title": "high",
@@ -72,7 +73,7 @@ Every field is always present.
 | `problemType` | `illegalParking`, `abandonedVehicle`, `pothole`, `sidewalk`, `lighting`, `waste`, `greenSpace`, `strayAnimals`, `illegalConstruction`, `trafficSign`, `waterSewer`, `other` or `null` |
 | `category` | `infrastructure`, `environment`, `transportation`, `publicServices`, `safety`, `other` or `null` |
 | `urgency` | `low`, `medium`, `high`, `urgent` or `null` |
-| `title` | At most 200 characters or `null` |
+| `title` | At most 150 characters or `null`; usually about 80 |
 | `description` | 10 to 2000 characters or `null` |
 | `desiredOutcome`, `communityImpact` | At most 1000 characters or `null` |
 | `confidence.*` | `low`, `medium` or `high`; `low` for a field that is `null` |
@@ -81,6 +82,30 @@ Every field is always present.
 
 A single field can be `null` in a normal draft: the model was not sure, or the server dropped it because
 it was too long or held a link, a number plate or a phone number.
+
+### Category
+
+The server sets `category` from `problemType`, so the same kind of problem always gets the same category:
+
+| `problemType` | `category` |
+| --- | --- |
+| `pothole`, `sidewalk`, `illegalConstruction`, `waterSewer` | `infrastructure` |
+| `waste`, `greenSpace` | `environment` |
+| `illegalParking`, `abandonedVehicle`, `trafficSign` | `transportation` |
+| `lighting` | `safety` |
+| `strayAnimals` | `other` |
+| `other` or `null` | the model's own choice |
+
+The table follows the examples on the category cards of the website, for example "Animale abandonate" under
+"Altele". When the category comes from the table, `confidence.category` equals `confidence.problemType`.
+
+### From the draft to the issue
+
+`category` and `urgency` use the same names as [`POST /api/issues`](../../api-specification.md) and can be
+sent there unchanged. When `urgency` is `null`, leave it out of that request: it does not accept `null`, and
+the default is `medium`. `category` is required there, so the user has to choose one when the draft has none.
+`problemType` is not part of an issue; it is meant for
+[`GET /api/authorities/suggested`](suggested-authorities.md).
 
 ### When the AI cannot help
 

@@ -500,6 +500,7 @@ public class PhotoDraftResponseExample : IExamplesProvider<PhotoDraftResponse>
             CommunityImpact = "Pietonii, mai ales părinții cu cărucioare și persoanele cu dizabilități, pot fi nevoiți să meargă pe carosabil.",
             Confidence = new PhotoDraftConfidence
             {
+                ProblemType = DraftConfidence.High,
                 Category = DraftConfidence.High,
                 Urgency = DraftConfidence.Medium,
                 Title = DraftConfidence.High,

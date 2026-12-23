@@ -43,11 +43,14 @@ internal static partial class PhotoDraftParser
             }
 
             var isCivicIssue = civic.GetBoolean();
+            var problemType = ReadEnum<IssueProblemType>(root, "problemType");
+            // The same kind of problem always gets the same category; the model only chooses for Other.
+            IssueCategory? categoryOfType = problemType?.ToCategory();
             PhotoDraftResponse draft = new()
             {
                 IsCivicIssue = isCivicIssue,
-                ProblemType = ReadEnum<IssueProblemType>(root, "problemType"),
-                Category = ReadEnum<IssueCategory>(root, "category"),
+                ProblemType = problemType,
+                Category = categoryOfType ?? ReadEnum<IssueCategory>(root, "category"),
                 Urgency = ReadEnum<UrgencyLevel>(root, "urgency") is { } urgency and not UrgencyLevel.Unspecified ? urgency : null,
                 Privacy = ReadPrivacy(root, photoCount)
             };
@@ -55,16 +58,18 @@ internal static partial class PhotoDraftParser
             // Nothing about a photo that is not a public problem, such as a home, belongs in a report.
             if (isCivicIssue)
             {
-                draft.Title = ReadText(root, "title", 1, IssueValidationLimits.MaxTitleLength, droppedFields, singleLine: true);
+                draft.Title = ReadText(root, "title", 1, PhotoDraftLimits.MaxTitleLength, droppedFields, singleLine: true);
                 draft.Description = ReadText(root, "description", IssueValidationLimits.MinDescriptionLength, IssueValidationLimits.MaxDescriptionLength, droppedFields);
                 draft.DesiredOutcome = ReadText(root, "desiredOutcome", 1, IssueValidationLimits.MaxDesiredOutcomeLength, droppedFields);
                 draft.CommunityImpact = ReadText(root, "communityImpact", 1, IssueValidationLimits.MaxCommunityImpactLength, droppedFields);
             }
 
             root.TryGetProperty("confidence", out JsonElement confidence);
+            DraftConfidence typeConfidence = ReadConfidence(confidence, "problemType", draft.ProblemType);
             draft.Confidence = new PhotoDraftConfidence
             {
-                Category = ReadConfidence(confidence, "category", draft.Category),
+                ProblemType = typeConfidence,
+                Category = categoryOfType is null ? ReadConfidence(confidence, "category", draft.Category) : typeConfidence,
                 Urgency = ReadConfidence(confidence, "urgency", draft.Urgency),
                 Title = ReadConfidence(confidence, "title", draft.Title),
                 Description = ReadConfidence(confidence, "description", draft.Description),

@@ -82,6 +82,7 @@ internal static class PhotoDraftPrompt
             "confidence": {
               "type": "object",
               "properties": {
+                "problemType": { "type": "string", "enum": ["low", "medium", "high"] },
                 "category": { "type": "string", "enum": ["low", "medium", "high"] },
                 "urgency": { "type": "string", "enum": ["low", "medium", "high"] },
                 "title": { "type": "string", "enum": ["low", "medium", "high"] },
@@ -89,7 +90,7 @@ internal static class PhotoDraftPrompt
                 "desiredOutcome": { "type": "string", "enum": ["low", "medium", "high"] },
                 "communityImpact": { "type": "string", "enum": ["low", "medium", "high"] }
               },
-              "required": ["category", "urgency", "title", "description", "desiredOutcome", "communityImpact"],
+              "required": ["problemType", "category", "urgency", "title", "description", "desiredOutcome", "communityImpact"],
               "additionalProperties": false
             },
             "privacy": {

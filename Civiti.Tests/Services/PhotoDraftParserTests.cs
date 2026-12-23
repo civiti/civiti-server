@@ -17,7 +17,7 @@ public class PhotoDraftParserTests
         {"isCivicIssue":true,"problemType":"Pothole","category":"Infrastructure","urgency":"High",
         "title":"Groapă mare în carosabil","description":"Pe carosabil se vede o groapă mare, cu marginile rupte.",
         "desiredOutcome":"Repararea carosabilului.","communityImpact":"Poate provoca accidente.",
-        "confidence":{"category":"high","urgency":"medium","title":"high","description":"high","desiredOutcome":"medium","communityImpact":"low"},
+        "confidence":{"problemType":"medium","category":"high","urgency":"medium","title":"high","description":"high","desiredOutcome":"medium","communityImpact":"low"},
         "privacy":{"facesVisible":false,"licensePlatesVisible":true,"photoIndexes":[2]}}
         """;
 
@@ -47,7 +47,9 @@ public class PhotoDraftParserTests
             CommunityImpact = "Poate provoca accidente.",
             Confidence = new PhotoDraftConfidence
             {
-                Category = DraftConfidence.High,
+                ProblemType = DraftConfidence.Medium,
+                // Infrastructure follows from Pothole, so the model's own "high" is not used.
+                Category = DraftConfidence.Medium,
                 Urgency = DraftConfidence.Medium,
                 Title = DraftConfidence.High,
                 Description = DraftConfidence.High,
@@ -84,13 +86,60 @@ public class PhotoDraftParserTests
     [InlineData("Pothole,Waste")]
     public void Parse_WhenAnEnumValueIsUnknown_LeavesItEmptyWithLowConfidence(string value)
     {
-        ParseWith("problemType", value).ProblemType.Should().BeNull();
+        // Without a known problem type the model's own category is all there is.
+        PhotoDraftResponse draft = ParseWith("problemType", value);
+        draft.ProblemType.Should().BeNull();
+        draft.Confidence.ProblemType.Should().Be(DraftConfidence.Low);
+        draft.Category.Should().Be(IssueCategory.Infrastructure);
+        draft.Confidence.Category.Should().Be(DraftConfidence.High);
 
-        PhotoDraftResponse draft = ParseWith("category", value);
+        draft = ParseWithType("Other", category: value);
         draft.Category.Should().BeNull();
         draft.Confidence.Category.Should().Be(DraftConfidence.Low);
         draft.Title.Should().NotBeNull();
     }
+
+    private static PhotoDraftResponse ParseWithType(string problemType, string category)
+    {
+        JsonNode answer = JsonNode.Parse(ValidAnswer)!;
+        answer["problemType"] = problemType;
+        answer["category"] = category;
+        return Parse(answer.ToJsonString())!;
+    }
+
+    [Theory]
+    [InlineData(IssueProblemType.Pothole, IssueCategory.Infrastructure)]
+    [InlineData(IssueProblemType.Sidewalk, IssueCategory.Infrastructure)]
+    [InlineData(IssueProblemType.IllegalConstruction, IssueCategory.Infrastructure)]
+    [InlineData(IssueProblemType.WaterSewer, IssueCategory.Infrastructure)]
+    [InlineData(IssueProblemType.Waste, IssueCategory.Environment)]
+    [InlineData(IssueProblemType.GreenSpace, IssueCategory.Environment)]
+    [InlineData(IssueProblemType.IllegalParking, IssueCategory.Transportation)]
+    [InlineData(IssueProblemType.AbandonedVehicle, IssueCategory.Transportation)]
+    [InlineData(IssueProblemType.TrafficSign, IssueCategory.Transportation)]
+    [InlineData(IssueProblemType.Lighting, IssueCategory.Safety)]
+    [InlineData(IssueProblemType.StrayAnimals, IssueCategory.Other)]
+    public void Parse_TakesTheCategoryFromTheProblemType(IssueProblemType problemType, IssueCategory expected)
+    {
+        PhotoDraftResponse draft = ParseWithType(problemType.ToString(), category: "PublicServices");
+
+        draft.Category.Should().Be(expected);
+        draft.Confidence.Category.Should().Be(draft.Confidence.ProblemType).And.Be(DraftConfidence.Medium);
+    }
+
+    [Fact]
+    public void Parse_ForAnotherProblem_KeepsTheCategoryOfTheModel()
+    {
+        PhotoDraftResponse draft = ParseWithType("Other", category: "PublicServices");
+
+        draft.Category.Should().Be(IssueCategory.PublicServices);
+        draft.Confidence.ProblemType.Should().Be(DraftConfidence.Medium);
+        draft.Confidence.Category.Should().Be(DraftConfidence.High);
+    }
+
+    [Fact]
+    public void ToCategory_KnowsEveryProblemType() =>
+        Enum.GetValues<IssueProblemType>().Where(type => type.ToCategory() is null).Should().Equal(IssueProblemType.Other);
 
     [Fact]
     public void Parse_NeverReturnsUnspecifiedUrgency() => ParseWith("urgency", "Unspecified").Urgency.Should().BeNull();
@@ -98,8 +147,8 @@ public class PhotoDraftParserTests
     [Fact]
     public void Parse_ChecksLengths()
     {
-        ParseWith("title", new string('a', 200)).Title.Should().HaveLength(200);
-        ParseWith("title", new string('a', 201)).Title.Should().BeNull();
+        ParseWith("title", new string('a', 150)).Title.Should().HaveLength(150);
+        ParseWith("title", new string('a', 151)).Title.Should().BeNull();
         ParseWith("description", "scurt").Description.Should().BeNull();
         ParseWith("description", new string('a', 2000)).Description.Should().HaveLength(2000);
         ParseWith("description", new string('a', 2001)).Description.Should().BeNull();

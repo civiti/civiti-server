@@ -20,7 +20,7 @@ public class PhotoDraftResponse
     public IssueProblemType? ProblemType { get; set; }
 
     /// <summary>
-    /// Suggested category
+    /// Suggested category. It follows from <see cref="ProblemType"/>, except for Other.
     /// </summary>
     public IssueCategory? Category { get; set; }
 
@@ -30,7 +30,7 @@ public class PhotoDraftResponse
     public UrgencyLevel? Urgency { get; set; }
 
     /// <summary>
-    /// Suggested title (at most 200 characters)
+    /// Suggested title (at most 150 characters)
     /// </summary>
     public string? Title { get; set; }
 
@@ -76,7 +76,13 @@ public class PhotoDraftResponse
 /// </summary>
 public class PhotoDraftConfidence
 {
+    public DraftConfidence ProblemType { get; set; }
+
+    /// <summary>
+    /// The same as <see cref="ProblemType"/> when the category follows from it
+    /// </summary>
     public DraftConfidence Category { get; set; }
+
     public DraftConfidence Urgency { get; set; }
     public DraftConfidence Title { get; set; }
     public DraftConfidence Description { get; set; }

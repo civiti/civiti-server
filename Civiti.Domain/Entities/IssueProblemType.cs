@@ -35,3 +35,24 @@ public enum IssueProblemType
     /// <summary>Anything else</summary>
     Other
 }
+
+public static class IssueProblemTypeExtensions
+{
+    /// <summary>
+    /// The category users find a problem type under. It follows the examples on the category cards of
+    /// the website, which is why stray animals are in Other and sewers in Infrastructure. Null for
+    /// <see cref="IssueProblemType.Other"/>, which can belong to any category.
+    /// </summary>
+    public static IssueCategory? ToCategory(this IssueProblemType problemType) => problemType switch
+    {
+        IssueProblemType.Pothole or IssueProblemType.Sidewalk or IssueProblemType.IllegalConstruction
+            or IssueProblemType.WaterSewer => IssueCategory.Infrastructure,
+        IssueProblemType.Waste or IssueProblemType.GreenSpace => IssueCategory.Environment,
+        IssueProblemType.IllegalParking or IssueProblemType.AbandonedVehicle
+            or IssueProblemType.TrafficSign => IssueCategory.Transportation,
+        IssueProblemType.Lighting => IssueCategory.Safety,
+        IssueProblemType.StrayAnimals => IssueCategory.Other,
+        IssueProblemType.Other => null,
+        _ => throw new ArgumentOutOfRangeException(nameof(problemType), problemType, null)
+    };
+}

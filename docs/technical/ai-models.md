@@ -47,6 +47,7 @@ The endpoint is described in [`docs/api/endpoints/draft-from-photos.md`](../api/
 
 - The prompt, the answer schema and the message layout are in `PhotoDraftPrompt`. The photos come first, each after a label (`Imaginea 1:`), then the user's note as a JSON value.
 - The answer is JSON that follows a schema (`output_config.format`). The API does not enforce lengths, so `PhotoDraftParser` checks them, and `PhotoDraftTextRules` drops any text with a link, a number plate or a phone number.
+- The category follows from the problem type in code (`IssueProblemType.ToCategory`). The model's own category is used only when the problem type is `Other`.
 - Effort is `low` because the user waits for the draft and corrects it anyway.
 - There is no retry. Any failure gives an empty draft with `usedFallback=true`, never an error.
 - Each draft logs its duration, photo count, input and output tokens and stop reason. The photos, the note and the draft are never logged.

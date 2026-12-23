@@ -13,6 +13,10 @@ public static class PhotoDraftLimits
 
     public const int MaxNoteLength = 500;
 
+    /// <summary>The longest title the edit form of the website can save. Shorter than
+    /// <see cref="IssueValidationLimits.MaxTitleLength"/>, so a drafted title can always be edited there.</summary>
+    public const int MaxTitleLength = 150;
+
     /// <summary>
     /// 6 MiB for the whole body: four photos of the maximum size take about 5.6 million characters
     /// as base64, and the rest is room for the note and the JSON around it.

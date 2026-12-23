@@ -1,5 +1,7 @@
+using System.ComponentModel.DataAnnotations;
 using System.Net;
 using System.Text;
+using System.Text.Json.Nodes;
 using System.Threading.RateLimiting;
 using Civiti.Api.Endpoints;
 using Civiti.Application.Requests.Issues;
@@ -106,7 +108,7 @@ public class PhotoDraftEndpointsTests
             Description = "Descriere lungă",
             DesiredOutcome = null,
             CommunityImpact = "Impact",
-            Confidence = new PhotoDraftConfidence { Category = DraftConfidence.High, Title = DraftConfidence.Medium },
+            Confidence = new PhotoDraftConfidence { ProblemType = DraftConfidence.High, Category = DraftConfidence.High, Title = DraftConfidence.Medium },
             Privacy = new PhotoDraftPrivacy { LicensePlatesVisible = true, PhotoIndexes = [0, 2] }
         }));
 
@@ -117,9 +119,71 @@ public class PhotoDraftEndpointsTests
             """
             {"isCivicIssue":true,"problemType":"illegalParking","category":"publicServices","urgency":"medium",
             "title":"Titlu","description":"Descriere lungă","desiredOutcome":null,"communityImpact":"Impact",
-            "confidence":{"category":"high","urgency":"low","title":"medium","description":"low","desiredOutcome":"low","communityImpact":"low"},
+            "confidence":{"problemType":"high","category":"high","urgency":"low","title":"medium","description":"low","desiredOutcome":"low","communityImpact":"low"},
             "privacy":{"facesVisible":false,"licensePlatesVisible":true,"photoIndexes":[0,2]},"usedFallback":false,"warning":null}
             """.ReplaceLineEndings(""));
+    }
+
+    public static TheoryData<IssueCategory, UrgencyLevel> EveryCategoryAndUrgencyOfADraft()
+    {
+        TheoryData<IssueCategory, UrgencyLevel> data = [];
+        foreach (IssueCategory category in Enum.GetValues<IssueCategory>())
+        {
+            foreach (UrgencyLevel urgency in Enum.GetValues<UrgencyLevel>().Except([UrgencyLevel.Unspecified]))
+            {
+                data.Add(category, urgency);
+            }
+        }
+        return data;
+    }
+
+    /// <summary>The app copies these two values from the draft into the new issue as they are.</summary>
+    [Theory]
+    [MemberData(nameof(EveryCategoryAndUrgencyOfADraft))]
+    public async Task CategoryAndUrgency_AreAcceptedUnchangedByCreateIssue(IssueCategory category, UrgencyLevel urgency)
+    {
+        Answer(PhotoDraftResult.From(new PhotoDraftResponse { Category = category, Urgency = urgency }));
+        CreateIssueRequest? created = null;
+        Mock<IIssueService> issues = new();
+        issues.Setup(i => i.CreateIssueAsync(It.IsAny<CreateIssueRequest>(), "ana"))
+            .Callback((CreateIssueRequest request, string _) => created = request)
+            .ReturnsAsync(new CreateIssueResponse());
+        await using EndpointTestHost host = await EndpointTestHost.StartAsync(
+            services =>
+            {
+                services.AddSingleton(_drafts.Object);
+                services.AddSingleton(_users.Object);
+                services.AddSingleton(issues.Object);
+                services.AddSingleton(Mock.Of<IClaudeEnhancementService>());
+                services.AddSingleton(Mock.Of<IPosterService>());
+            },
+            app =>
+            {
+                app.MapPhotoDraftEndpoints();
+                app.MapIssueEndpoints();
+            });
+
+        using HttpResponseMessage drafted = await host.Client.SendAsync(Post(Json(OnePhoto)));
+        JsonNode draft = JsonNode.Parse(await drafted.Content.ReadAsStringAsync())!;
+        JsonObject issue = new()
+        {
+            ["title"] = "Titlu",
+            ["description"] = "Descriere lungă",
+            ["category"] = draft["category"]!.DeepClone(),
+            ["urgency"] = draft["urgency"]!.DeepClone(),
+            ["address"] = "Strada X",
+            ["district"] = "Sector 1",
+            ["latitude"] = 44.4,
+            ["longitude"] = 26.1
+        };
+        HttpRequestMessage create = new(HttpMethod.Post, "/api/issues") { Content = Json(issue.ToJsonString()) };
+        create.Headers.Add(EndpointTestHost.UserHeader, "ana");
+        using HttpResponseMessage response = await host.Client.SendAsync(create);
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created);
+        (created!.Category, created.Urgency).Should().Be((category, urgency));
+        // The rules of the request, which the API checks before the endpoint runs and this host does not.
+        Validator.TryValidateObject(created, new ValidationContext(created), null, validateAllProperties: true).Should().BeTrue();
     }
 
     [Fact]
@@ -134,7 +198,7 @@ public class PhotoDraftEndpointsTests
             """
             {"isCivicIssue":null,"problemType":null,"category":null,"urgency":null,
             "title":null,"description":null,"desiredOutcome":null,"communityImpact":null,
-            "confidence":{"category":"low","urgency":"low","title":"low","description":"low","desiredOutcome":"low","communityImpact":"low"},
+            "confidence":{"problemType":"low","category":"low","urgency":"low","title":"low","description":"low","desiredOutcome":"low","communityImpact":"low"},
             "privacy":{"facesVisible":false,"licensePlatesVisible":false,"photoIndexes":[]},"usedFallback":true,"warning":"Scrie tu."}
             """.ReplaceLineEndings(""));
     }
