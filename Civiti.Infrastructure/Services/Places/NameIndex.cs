@@ -155,7 +155,7 @@ internal sealed class NameIndex
                         adjustment -= hasType ? 14 : 5;
                         break;
                     default:
-                        if (!lenient || reading.NeedsDigits && typed[i].IsNumeric)
+                        if (!lenient || typed[i].IsNumeric && i < reading.AfterNumber)
                         {
                             return null;
                         }

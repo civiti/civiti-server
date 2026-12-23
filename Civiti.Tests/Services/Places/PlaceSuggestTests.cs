@@ -90,6 +90,7 @@ public class PlaceSuggestTests
     [InlineData("lunga 9b", "Strada Lungă 9B")]
     [InlineData("lunga mare 9b", "Strada Lungă 9B")] // a word too many must not cost the number
     [InlineData("lunga 14/3", "Strada Lungă 14")] // number 14, flat 3
+    [InlineData("lunga 14 3", "Strada Lungă 14")]
     public void Should_Keep_The_Typed_Number_And_Not_Call_It_Exact(string text, string expected)
     {
         PlaceSuggestion first = Suggest(text)[0];
@@ -175,6 +176,15 @@ public class PlaceSuggestTests
     public void Should_Answer_Nonsense_With_An_Empty_List(string text)
     {
         Suggest(text).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("lunga 14000")]
+    [InlineData("lunga 0")]
+    [InlineData("lunga 007")]
+    public void Should_Not_Leave_Out_A_Number_That_Cannot_Be_A_House(string text)
+    {
+        Suggest(text).Should().BeEmpty("the street alone would look like an answer to what was typed");
     }
 
     [Fact]

@@ -30,12 +30,12 @@ internal sealed record TypedWord(string Text, string[] FullForms, bool CanBeUnfi
 /// <param name="LandmarksOnly">
 /// Set when "nr" says that the number is a house number: "Școala nr. 5" is still a name.
 /// </param>
-/// <param name="NeedsDigits">
-/// Set when every number typed was taken for a part of the name, so a name without it is no answer:
-/// the house number must not get lost.
+/// <param name="AfterNumber">
+/// The first of the words typed after the house number. Digits before it, or all digits when there is
+/// no house number, must be in the name: a number that somebody typed is never left out in silence.
 /// </param>
 internal sealed record Reading(
-    TypedWord[] Words, TypedNumber? Number, float Penalty, bool LandmarksOnly = false, bool NeedsDigits = false);
+    TypedWord[] Words, TypedNumber? Number, float Penalty, bool LandmarksOnly = false, int AfterNumber = int.MaxValue);
 
 /// <summary>
 /// Reads typed text. A number is not decided here: in "13 septembrie 90" and "1 decembrie 1918" only
@@ -153,8 +153,8 @@ internal sealed partial class PlaceQuery
                 return; // "strada 5": the number has to be part of the name
             }
             TypedNumber? number = at < 0 ? null : ParseNumber(string.Concat(words.Skip(at).Take(length)));
-            readings.Add(new Reading([.. name], number, nameAfter == 0 ? 0 : 4, 
-                LandmarksOnly: at < 0 && numbers > 0 && forced >= 0, NeedsDigits: at < 0 && numbers > 0));
+            readings.Add(new Reading([.. name], number, nameAfter == 0 ? 0 : 4,
+                LandmarksOnly: at < 0 && numbers > 0 && forced >= 0, AfterNumber: at < 0 ? int.MaxValue : at));
         }
     }
 

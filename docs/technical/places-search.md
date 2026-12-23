@@ -8,7 +8,7 @@
 It runs on data shipped with the server. There is no outside provider, no key and no cost per
 request, and what people type and where they are stays on our server, which logs neither.
 
-The endpoints are described in [api-specification.md](../api-specification.md#places-endpoints) and in Swagger.
+The endpoints are described in [api-specification.md](../api-specification.md#-places-endpoints) and in Swagger.
 They only help to fill in the form; creating and editing issues does not depend on them.
 
 ## Parts
@@ -64,7 +64,8 @@ Once or twice a year is enough: streets change slowly.
 5. **Rank**, in this order of weight: how much of the name was typed and how well it fits; whether the number exists on that street; distance to the given position; how long and important the street is. The shorter the text, the more the last two count. Streets come before landmarks unless the text names one ("parcul ...", "metrou ...").
 6. **Trim**: with a clear answer the guesses are left out, so the list can be shorter than the limit.
 
-A house number is never dropped or changed. If it is known, `isExact` is true. If not, the position
+A house number is never dropped or changed; a number that cannot be a house number (0, 14000) gives no
+suggestions unless it is part of a name. If the number is known, `isExact` is true. If not, the position
 is estimated between its neighbours, on the street, and `isExact` is false. A number inside a known
 range (51 in 49-53) counts as known.
 
@@ -91,11 +92,14 @@ On the data of 2026-12-23, Release build, on a development machine:
 | 200 random addresses | 200 found exactly, first in the list |
 | One typing mistake, 200 streets | 198 first, 200 among five |
 | 200 random points on a street | 200 the same street; 193 when moved 5 m aside |
-| Estimated positions, by hiding 3,738 known numbers | half within 10 m, 95 of 100 within 69 m |
+| Estimated positions between two known numbers, by hiding 3,738 of them | half within 10 m, 95 of 100 within 69 m |
+| The same past the end of the known numbers, 254 of them | half within 20 m, 95 of 100 within 185 m |
 
 ## Limits
 
 - It covers the six sectors only, not Ilfov.
 - It knows what OpenStreetMap knows. About 8 of 100 streets of the official register (2021) are missing or written differently, and 578 streets have no house numbers; there every number is an estimate.
+- One number can be on many buildings (89 in one new estate); the position is then the most central one.
+- An estimate can be far off where the numbers on a street do not follow each other; that is why `isExact` is false.
 - Five letters are often not enough: up to a hundred streets can share them. A position helps more than another letter.
 - The sector comes from the point, not from the address. On a street that is itself the border the two sides are in different sectors, which is what `nearDistrictBorder` is for.
