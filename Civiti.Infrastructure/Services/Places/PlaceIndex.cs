@@ -161,7 +161,7 @@ internal sealed class PlaceIndex
             FoundNumber? number = null;
             if (reading.Number is not null)
             {
-                number = HouseNumbers.Find(_data.Streets[match.Entry], reading.Number);
+                number = HouseNumbers.Find(_data.Streets[match.Entry], reading.Number, near);
                 score += number.Value.Fit switch
                 {
                     NumberFit.Exact => 12,
@@ -282,7 +282,7 @@ internal sealed class PlaceIndex
             Latitude = position.Latitude,
             Longitude = position.Longitude,
             District = SectorMap.Name(district),
-            IsExact = candidate.Number?.Fit == NumberFit.Exact
+            IsExact = candidate.Number is { Fit: NumberFit.Exact, IsScattered: false }
         };
     }
 

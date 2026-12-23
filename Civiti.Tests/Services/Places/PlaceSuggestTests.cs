@@ -73,6 +73,32 @@ public class PlaceSuggestTests
     }
 
     [Fact]
+    public void Should_Choose_The_Copy_Of_A_Number_That_Its_Neighbours_Support()
+    {
+        PlaceSuggestion first = Suggest("stejarilor 5")[0];
+
+        first.Longitude.Should().Be(26.150, "that is where 3 and 7 are");
+        first.IsExact.Should().BeFalse("another number 5 is 3 km away");
+    }
+
+    [Theory]
+    [InlineData(26.115, 26.112)]
+    [InlineData(26.145, 26.150)]
+    public void Should_Choose_The_Copy_Of_A_Number_Nearest_To_The_Given_Position(double near, double expected)
+    {
+        PlaceSuggestion first = Suggest("stejarilor 5", GeoPoint.From(44.49, near))[0];
+
+        first.Longitude.Should().Be(expected);
+        first.IsExact.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Should_Call_A_Number_With_Entrances_Side_By_Side_Exact()
+    {
+        Suggest("stejarilor 9")[0].IsExact.Should().BeTrue();
+    }
+
+    [Fact]
     public void Should_Estimate_A_Missing_Number_Between_Its_Neighbours()
     {
         PlaceSuggestion first = Suggest("lunga 7")[0];

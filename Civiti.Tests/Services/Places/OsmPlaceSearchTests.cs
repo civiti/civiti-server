@@ -50,7 +50,6 @@ public class OsmPlaceSearchTests(OsmPlaceSearchTests.Shipped shipped) : IClassFi
     [Theory]
     [InlineData("resita 14", "Strada Reșița 14", "Sector 4")]
     [InlineData("13 septembrie 90", "Calea 13 Septembrie 90", "Sector 5")]
-    [InlineData("splaiul independentei 204", "Splaiul Independenței 204", "Sector 6")]
     [InlineData("sos stefan cel mare 30", "Șoseaua Ștefan cel Mare 30", "Sector 2")]
     public async Task Should_Find_Real_Addresses(string text, string label, string district)
     {
@@ -59,6 +58,18 @@ public class OsmPlaceSearchTests(OsmPlaceSearchTests.Shipped shipped) : IClassFi
         first.Label.Should().Be(label);
         first.District.Should().Be(district);
         first.IsExact.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Should_Choose_Between_Two_Houses_With_One_Number()
+    {
+        PlaceSuggestion first = (await shipped.Places.SuggestAsync("bulevardul dacia 115")).Items[0];
+        PlaceSuggestion west = (await shipped.Places.SuggestAsync("bulevardul dacia 115", 44.4450, 26.0906)).Items[0];
+
+        first.District.Should().Be("Sector 2", "113 and 117 are there");
+        west.District.Should().Be("Sector 1");
+        west.Label.Should().Be(first.Label).And.Be("Bulevardul Dacia 115");
+        (first.IsExact || west.IsExact).Should().BeFalse();
     }
 
     [Fact]

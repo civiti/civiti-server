@@ -45,7 +45,8 @@ public class PlaceSuggestion
 
     /// <summary>
     /// True when the position is that of the number or landmark itself. False for an estimated house
-    /// number and for a street without a number, where the user should check the pin.
+    /// number, for one that the street has in two places far apart, and for a street without a number:
+    /// there the user should check the pin.
     /// </summary>
     public bool IsExact { get; set; }
 }

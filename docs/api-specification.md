@@ -1118,7 +1118,7 @@ Suggestions for a partly typed address, best first.
 
 **Query Parameters**:
 - `q` (string): The text typed so far, at most 120 characters. With fewer than 2 letters or digits the list is empty.
-- `lat`, `lng` (number, optional): A position; nearer results move up. Give both or neither.
+- `lat`, `lng` (number, optional): A position; nearer results move up, and of a house number that exists twice on a street the nearer one is taken. Give both or neither.
 - `limit` (integer, optional): 1 to 10, default 5. Values outside the range are moved to its ends.
 
 **Response 200 (Success)**:
@@ -1141,7 +1141,7 @@ Suggestions for a partly typed address, best first.
 ```
 
 - `kind`: `address` (street and number), `street` (the position is the middle of the street) or `place` (landmark).
-- `isExact`: false for a street without a number and for a number that is not in the data, whose position is an estimate.
+- `isExact`: false for a street without a number, for a number that is not in the data, whose position is an estimate, and for a number that is on the street in places more than 150 m apart.
 
 **Response 400**: `{ "error": "..." }` when `q` is too long or the position is impossible.
 **Response 401**: Not signed in.

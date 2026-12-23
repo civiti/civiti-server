@@ -72,6 +72,11 @@ suggestions unless it is part of a name. If the number is known, `isExact` is tr
 is estimated between its neighbours, on the street, and `isExact` is false. A number inside a known
 range (51 in 49-53) counts as known.
 
+Some numbers are in the data more than once. When all copies are within 150 m they are entrances of one
+building or estate, and the most central one is used. When they are farther apart, `isExact` is false and
+the copy nearest to the given position is used, or without a position the one closest to the
+neighbouring numbers.
+
 ## How the address of a point is found
 
 1. The sector, from the ANCPI polygons. Outside all six there is no address.

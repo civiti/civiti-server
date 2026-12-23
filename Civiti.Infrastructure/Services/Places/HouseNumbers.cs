@@ -22,20 +22,23 @@ internal enum NumberFit
 }
 
 /// <param name="Text">The number to show; always the one that was asked for.</param>
-internal readonly record struct FoundNumber(string Text, GeoPoint Position, NumberFit Fit);
+/// <param name="IsScattered">Whether the data has the number in places too far apart to be one address.</param>
+internal readonly record struct FoundNumber(string Text, GeoPoint Position, NumberFit Fit, bool IsScattered = false);
 
 /// <summary>Finds where a house number is on a street, or where it should be.</summary>
 internal static class HouseNumbers
 {
-    public static FoundNumber Find(StreetData street, TypedNumber typed)
+    /// <summary>Entrances of one building or a large estate are closer together than this.</summary>
+    private const double ScatteredMetres = 150;
+
+    /// <param name="near">Where somebody is or looks at the map, to choose between copies of a number.</param>
+    public static FoundNumber Find(StreetData street, TypedNumber typed, GeoPoint? near = null)
     {
-        HouseNumber[] numbers = street.Numbers;
-        List<GeoPoint> exact = [];
-        HouseNumber? sameBuilding = null;
-        HouseNumber? below = null, above = null, belowSameSide = null, aboveSameSide = null;
+        List<GeoPoint> exact = [], sameBuilding = [];
+        int below = 0, above = 0, belowSameSide = 0, aboveSameSide = 0;
         var text = typed.ToString();
 
-        foreach (HouseNumber number in numbers)
+        foreach (HouseNumber number in street.Numbers)
         {
             var isSame = number.Low == typed.Low && SameSuffix(number.Suffix, typed.Suffix)
                 && number.High == typed.High && SameSuffix(number.HighSuffix, typed.HighSuffix);
@@ -49,45 +52,86 @@ internal static class HouseNumbers
             }
             if (number.Low == typed.Low)
             {
-                sameBuilding ??= number;
+                sameBuilding.Add(number.Position);
                 continue;
             }
 
             var sameSide = (number.Low - typed.Low) % 2 == 0;
             if (number.Low < typed.Low)
             {
-                below = number;
-                belowSameSide = sameSide ? number : belowSameSide;
+                below = number.Low;
+                belowSameSide = sameSide ? number.Low : belowSameSide;
             }
             else
             {
-                above ??= number;
-                aboveSameSide ??= sameSide ? number : null;
+                above = above == 0 ? number.Low : above;
+                aboveSameSide = aboveSameSide == 0 && sameSide ? number.Low : aboveSameSide;
             }
         }
 
         if (exact.Count > 0)
         {
-            return new FoundNumber(text, MostCentral(exact), NumberFit.Exact);
+            return new FoundNumber(text, Choose(street, exact, typed.Low, near), NumberFit.Exact, AreScattered(exact));
         }
-        if (sameBuilding is { } building)
+        if (sameBuilding.Count > 0)
         {
-            return new FoundNumber(text, building.Position, NumberFit.SameBuilding);
+            return new FoundNumber(text, Choose(street, sameBuilding, typed.Low, near), NumberFit.SameBuilding);
         }
-        if (belowSameSide is { } low && aboveSameSide is { } high)
+        if (belowSameSide != 0 && aboveSameSide != 0)
         {
-            return new FoundNumber(text, Between(street, low, high, typed.Low), NumberFit.Between);
+            return new FoundNumber(text, Between(street, belowSameSide, aboveSameSide, typed.Low), NumberFit.Between);
         }
-        if (below is { } lowAny && above is { } highAny)
+        if (below != 0 && above != 0)
         {
-            return new FoundNumber(text, Between(street, lowAny, highAny, typed.Low), NumberFit.Between);
+            return new FoundNumber(text, Between(street, below, above, typed.Low), NumberFit.Between);
         }
-        if ((belowSameSide ?? aboveSameSide ?? below ?? above) is { } nearest)
+        if (((int[])[belowSameSide, aboveSameSide, below, above]).FirstOrDefault(n => n != 0) is not 0 and var nearest)
         {
-            var isFar = typed.Low > nearest.Low * 1.3 + 20;
-            return new FoundNumber(text, OnStreet(street, nearest.Position), isFar ? NumberFit.FarOutside : NumberFit.Outside);
+            var isFar = typed.Low > nearest * 1.3 + 20;
+            GeoPoint position = Choose(street, PositionsOf(street, nearest), nearest, near);
+            return new FoundNumber(text, OnStreet(street, position), isFar ? NumberFit.FarOutside : NumberFit.Outside);
         }
         return new FoundNumber(text, Middle(street), NumberFit.Unknown);
+    }
+
+    private static List<GeoPoint> PositionsOf(StreetData street, int low) =>
+        [.. street.Numbers.Where(n => n.Low == low).Select(n => n.Position)];
+
+    private static bool AreScattered(List<GeoPoint> points) =>
+        points.Any(p => points.Any(q => Geometry.Distance(p, q) > ScatteredMetres));
+
+    /// <summary>
+    /// One of the places that have the same number. When they are far apart some of them are wrong or
+    /// belong to an older numbering; the right one is near the person or else near the neighbouring numbers.
+    /// </summary>
+    private static GeoPoint Choose(StreetData street, List<GeoPoint> points, int low, GeoPoint? near)
+    {
+        if (!AreScattered(points))
+        {
+            return MostCentral(points);
+        }
+        return near is { } position
+            ? points.MinBy(p => Geometry.Distance(p, position))
+            : MostCentral(BestSupported(street, points, low));
+    }
+
+    private static List<GeoPoint> BestSupported(StreetData street, List<GeoPoint> points, int low)
+    {
+        // Up to three numbers on each side, of the same side of the street if there are enough.
+        ILookup<int, GeoPoint> others = street.Numbers.Where(n => n.Low != low).ToLookup(n => (int)n.Low, n => n.Position);
+        List<int> neighbours = Around(others.Select(g => g.Key).Where(n => (n - low) % 2 == 0));
+        if (neighbours.Count < 2)
+        {
+            neighbours = Around(others.Select(g => g.Key));
+        }
+
+        List<(GeoPoint Point, double Distance)> rated = [.. points.Select(p => (p, neighbours.Sum(n =>
+            Math.Min(500, others[n].Min(q => Geometry.Distance(p, q))) / (2 + Math.Abs(n - low)))))];
+        var best = rated.Min(r => r.Distance);
+        return [.. rated.Where(r => r.Distance <= best).Select(r => r.Point)];
+
+        List<int> Around(IEnumerable<int> lows) =>
+            [.. lows.Where(n => n < low).OrderDescending().Take(3), .. lows.Where(n => n > low).Order().Take(3)];
     }
 
     // "14a1" and "14A1" are the same; so are "14/A" and "14A".
@@ -98,12 +142,15 @@ internal static class HouseNumbers
     private static GeoPoint MostCentral(List<GeoPoint> points) =>
         points.Count < 3 ? points[0] : points.MinBy(p => points.Sum(q => Geometry.Distance(p, q)));
 
-    private static GeoPoint Between(StreetData street, HouseNumber low, HouseNumber high, int number)
+    private static GeoPoint Between(StreetData street, int below, int above, int number)
     {
-        var share = (double)(number - low.Low) / (high.Low - low.Low);
+        // Two neighbours are near each other, so of numbers that exist twice the closest pair is the right one.
+        List<GeoPoint> highs = PositionsOf(street, above);
+        var (low, high) = PositionsOf(street, below).SelectMany(p => highs.Select(q => (p, q))).MinBy(t => Geometry.Distance(t.p, t.q));
+        var share = (double)(number - below) / (above - below);
         return OnStreet(street, new GeoPoint(
-            (int)Math.Round(low.Position.LatE5 + share * (high.Position.LatE5 - low.Position.LatE5)),
-            (int)Math.Round(low.Position.LonE5 + share * (high.Position.LonE5 - low.Position.LonE5))));
+            (int)Math.Round(low.LatE5 + share * (high.LatE5 - low.LatE5)),
+            (int)Math.Round(low.LonE5 + share * (high.LonE5 - low.LonE5))));
     }
 
     /// <summary>The point of the street closest to a position.</summary>

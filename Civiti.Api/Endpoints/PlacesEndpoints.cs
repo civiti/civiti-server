@@ -48,11 +48,11 @@ public static class PlacesEndpoints
 
             Query parameters:
             - q: The text typed so far, at most 120 characters. Diacritics, capitals, word order and common abbreviations do not matter. Fewer than 2 letters or digits give an empty list.
-            - lat, lng: Optional position (e.g., the pin). Nearer results move up; give both or neither.
+            - lat, lng: Optional position (e.g., the pin). Nearer results move up, and of a house number that exists twice on a street the nearer one is taken; give both or neither.
             - limit: Number of suggestions, 1 to 10 (default: 5). Values outside the range are moved to its ends.
 
             Each suggestion has a kind: 'address' (street and number), 'street' (the position is the middle of the street) or 'place' (landmark).
-            isExact is false when the position is an estimate, e.g. a house number that is not in the map data: let the user check the pin.
+            isExact is false when the position may be off, e.g. a house number that is not in the map data or is in it in two places far apart: let the user check the pin.
             Show the attribution wherever the suggestions are shown.
             """)
         .Produces<PlaceSuggestionsResponse>()

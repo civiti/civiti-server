@@ -32,7 +32,11 @@ internal static class SmallCity
             Street("Bulevardul Ion Mihalache", 1, [(44.43, 26.02), (44.43, 26.03)]) with
             {
                 Aliases = [new StreetAlias("Bulevardul Constructorilor", IsOld: true)]
-            }
+            },
+            // Number 5 is between 3 and 7 and once more 3 km west of them; 9 has two entrances 40 m apart.
+            Street("Strada Stejarilor", 2, [(44.49, 26.11), (44.49, 26.16)],
+                Number(5, 44.4902, 26.112), Number(3, 44.4902, 26.149), Number(5, 44.4902, 26.150),
+                Number(7, 44.4902, 26.151), Number(9, 44.4902, 26.1520), Number(9, 44.4902, 26.1525))
         ],
         [
             new LandmarkData("Parcul Florilor", LandmarkCategory.Park, 30, [], Point(44.4150, 26.055)),
