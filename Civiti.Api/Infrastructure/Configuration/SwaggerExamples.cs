@@ -495,7 +495,7 @@ public class PhotoDraftResponseExample : IExamplesProvider<PhotoDraftResponse>
             Category = IssueCategory.Transportation,
             Urgency = UrgencyLevel.Medium,
             Title = "Mașini parcate pe trotuar",
-            Description = "Mai multe mașini sunt parcate pe trotuar și îl ocupă aproape complet. Pietonii nu mai au loc să treacă.",
+            Description = "Mai multe mașini sunt parcate pe trotuar și îl ocupă aproape complet. Trecerea pietonilor poate fi îngreunată.",
             DesiredOutcome = "Eliberarea trotuarului și montarea unor stâlpișori care să împiedice parcarea.",
             CommunityImpact = "Pietonii, mai ales părinții cu cărucioare și persoanele cu dizabilități, pot fi nevoiți să meargă pe carosabil.",
             Confidence = new PhotoDraftConfidence

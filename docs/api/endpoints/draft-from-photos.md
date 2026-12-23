@@ -43,7 +43,7 @@ does not know.
   "category": "transportation",
   "urgency": "medium",
   "title": "Mașini parcate pe trotuar",
-  "description": "Mai multe mașini sunt parcate pe trotuar și îl ocupă aproape complet. Pietonii nu mai au loc să treacă.",
+  "description": "Mai multe mașini sunt parcate pe trotuar și îl ocupă aproape complet. Trecerea pietonilor poate fi îngreunată.",
   "desiredOutcome": "Eliberarea trotuarului și montarea unor stâlpișori care să împiedice parcarea.",
   "communityImpact": "Pietonii, mai ales părinții cu cărucioare, pot fi nevoiți să meargă pe carosabil.",
   "confidence": {
