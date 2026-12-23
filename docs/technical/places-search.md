@@ -31,7 +31,7 @@ They only help to fill in the form; creating and editing issues does not depend 
 
 | | Source | Licence |
 |---|---|---|
-| 5,216 streets, 136,333 house numbers, 3,397 landmarks, 162 outlines of parks, cemeteries and lakes | OpenStreetMap, state of 2026-12-23 | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
+| 5,207 streets, 136,336 house numbers, 3,331 landmarks, 162 outlines of parks, cemeteries and lakes | OpenStreetMap, state of 2026-12-23 | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
 | Borders of the six sectors, not simplified | ANCPI, version 20260709 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 
 - **Show the credit.** Every answer has an `attribution` text. It has to be visible wherever the results are.
@@ -39,6 +39,7 @@ They only help to fill in the form; creating and editing issues does not depend 
 - Only what lies inside the six sectors is kept.
 - Pieces of a street with the same name are joined when they are less than 500 m apart. Otherwise they are different streets, told apart in the list by sector and, inside one sector, by neighbourhood.
 - An address whose street is not drawn under that name goes to a street with a very similar name within 150 m (a spelling variant), or else becomes a street known only from its numbers.
+- A few driveways are drawn with a house number in their name ("Drumul Crăițelor 258"). They are joined to the street itself, and such a number in an address counts as its house number. Numbers that belong to the name ("Bulevardul 1 Mai", "Anul 1864") stay in it.
 
 ### Rebuilding
 
@@ -50,8 +51,10 @@ dotnet test Civiti.Tests/Civiti.Tests.csproj -c Release
 It needs Python 3 and nothing else. It downloads about 35 MB into the cache folder and takes a few
 minutes, most of them waiting for Overpass; when Overpass is busy the script waits and tries again.
 Files already in the folder are not downloaded again, and the same folder always gives the same
-bytes. A few tests name real addresses and may need a new example after a rebuild. Update the date
-in `NOTICE.txt` and the table above.
+bytes. So start from an empty folder, and do not change what the script asks for halfway: the committed
+file has to come from one run of the committed script. A few tests name real addresses and may need a
+new example after a rebuild. The script prints the counts and the date of the data; copy them to
+`NOTICE.txt` and the table above.
 
 Once or twice a year is enough: streets change slowly.
 
