@@ -50,6 +50,7 @@ The endpoint is described in [`docs/api/endpoints/draft-from-photos.md`](../api/
 - Effort is `low` because the user waits for the draft and corrects it anyway.
 - There is no retry. Any failure gives an empty draft with `usedFallback=true`, never an error.
 - Each draft logs its duration, photo count, input and output tokens and stop reason. The photos, the note and the draft are never logged.
+- The limits are per user. The total is bounded by the monthly spend limit set in the Claude Console.
 - The daily limit is counted in the `PhotoDraftUsage` table. A limit of 0 turns photo drafts off without a deploy of new code; users then get the empty draft.
 
 ## Changing the model
