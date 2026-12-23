@@ -1,0 +1,57 @@
+using Civiti.Infrastructure.Services.Places;
+
+namespace Civiti.Tests.Services.Places;
+
+/// <summary>
+/// A made-up city of two square sectors that meet at longitude 26.10, small enough to know every
+/// answer. At this latitude 0.001 degrees are 111 m north and 79 m east.
+/// </summary>
+internal static class SmallCity
+{
+    public static PlaceIndex Index { get; } = new(new PlaceData(
+        "2026-01-01T00:00:00Z",
+        "1",
+        [
+            new SectorData(1, [Square(26.00, 26.10)]),
+            new SectorData(2, [Square(26.10, 26.20)])
+        ],
+        [
+            // West to east along 44.450, the odd numbers on the north side.
+            Street("Strada Lungă", 1, [(44.45, 26.05), (44.45, 26.07)],
+                Number(1, 44.4502, 26.050), Number(2, 44.4498, 26.050), Number(5, 44.4502, 26.054),
+                Number(9, 44.4502, 26.058), Number(14, 44.4498, 26.061, "A"), Number(49, 44.4502, 26.068, high: 53)),
+            // South to north, crossing it at 26.060.
+            Street("Strada Scurtă", 1, [(44.449, 26.06), (44.451, 26.06)], Number(3, 44.4506, 26.0602)),
+            Street("Bulevardul 1 Decembrie 1918", 1, [(44.47, 26.02), (44.47, 26.04)],
+                Number(12, 44.4702, 26.025), Number(33, 44.4698, 26.030, "A")),
+            Street("Calea 13 Septembrie", 1, [(44.48, 26.02), (44.48, 26.04)], Number(90, 44.4802, 26.035)),
+            Street("Strada 11 Iunie", 1, [(44.49, 26.02), (44.49, 26.03)], Number(10, 44.4902, 26.025)),
+            Street("Strada Sergent Major Popescu Ion", 1, [(44.41, 26.02), (44.41, 26.03)]),
+            Street("Strada Florilor", 1, [(44.42, 26.02), (44.42, 26.03)], Number(7, 44.4202, 26.025)),
+            Street("Strada Florilor", 2, [(44.42, 26.15), (44.42, 26.16)], Number(7, 44.4202, 26.155)),
+            Street("Bulevardul Ion Mihalache", 1, [(44.43, 26.02), (44.43, 26.03)]) with
+            {
+                Aliases = [new StreetAlias("Bulevardul Constructorilor", IsOld: true)]
+            }
+        ],
+        [
+            new LandmarkData("Parcul Florilor", LandmarkCategory.Park, 30, [], Point(44.4150, 26.055)),
+            new LandmarkData("Titan", LandmarkCategory.Neighbourhood, 30, [], Point(44.4250, 26.155))
+        ],
+        [
+            new AreaData("Parcul Florilor",
+                [Point(44.41, 26.05), Point(44.41, 26.06), Point(44.42, 26.06), Point(44.42, 26.05), Point(44.41, 26.05)])
+        ]));
+
+    private static StreetData Street(string name, int sector, (double Lat, double Lon)[] line, params HouseNumber[] numbers) =>
+        new(name, [], 20, [sector], "Centru", [new StreetLine(5, [.. line.Select(p => Point(p.Lat, p.Lon))])],
+            [.. numbers.OrderBy(n => n.Low)]);
+
+    private static HouseNumber Number(int low, double latitude, double longitude, string suffix = "", int high = 0) =>
+        new((ushort)low, suffix, (ushort)high, string.Empty, Point(latitude, longitude));
+
+    private static GeoPoint Point(double latitude, double longitude) => GeoPoint.From(latitude, longitude);
+
+    private static (double Lon, double Lat)[] Square(double west, double east) =>
+        [(west, 44.40), (east, 44.40), (east, 44.50), (west, 44.50), (west, 44.40)];
+}

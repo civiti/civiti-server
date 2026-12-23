@@ -34,6 +34,12 @@
     </ItemGroup>
 
     <ItemGroup>
+        <!-- Streets, addresses, landmarks and sector borders for /api/places. Rebuilt by          -->
+        <!-- scripts/build-places-data.py; licences in the NOTICE.txt next to it.                 -->
+        <EmbeddedResource Include="Services\Places\Data\bucharest-places.bin.gz" />
+    </ItemGroup>
+
+    <ItemGroup>
         <PackageReference Include="Anthropic.SDK" Version="5.10.0" />
         <PackageReference Include="OpenAI" Version="2.8.0" />
         <PackageReference Include="Supabase" Version="1.1.1" />
