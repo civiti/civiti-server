@@ -242,6 +242,12 @@ public class PhotoDraftParserTests
     [InlineData("Mașina B\u202F123\u202FABC blochează trotuarul.")]
     [InlineData("Mașina B\u200B123\u200BABC blochează trotuarul.")]
     [InlineData("Mașina cu număr roșu B\u2011012345 stă aici.")]
+    // ... and at the end of a text
+    [InlineData("Mașina cu numărul b 123 abc")]
+    [InlineData("B\u2011123\u2011ABC")]
+    [InlineData("B—123—ABC")]
+    [InlineData("B/123/ABC")]
+    [InlineData("B·123·ABC")]
     // An engine name written like a plate is a plate
     [InlineData("Mașina B-99-TDI blochează trotuarul.")]
     // Phone numbers
@@ -263,10 +269,10 @@ public class PhotoDraftParserTests
     [InlineData("Vezi sub-domeniu.exemplu.com.")]
     [InlineData("Vezi EXEMPLU.RO")]
     [InlineData("Scrie la cineva@exemplu.test")]
-    [InlineData("Vezi bit.ly/abc")]
-    [InlineData("Vezi t.me/abc")]
-    [InlineData("Vezi firma.md")]
-    [InlineData("Vezi wa.me/40722123456")]
+    [InlineData("bit.ly/abc")]
+    [InlineData("t.me/abc")]
+    [InlineData("firma.md")]
+    [InlineData("wa.me/40722123456")]
     [InlineData("Vezi goo.gl sau magazin.bg")]
     [InlineData("Vezi exemplu.online/pagina")]
     public void IsAllowed_RefusesPlatesPhonesAndLinks(string text) => PhotoDraftTextRules.IsAllowed(text).Should().BeFalse();
@@ -292,6 +298,13 @@ public class PhotoDraftParserTests
     [InlineData("Lângă blocul B 12. Are gropi adânci.")]
     [InlineData("Scara B 12 - din spate - are ușa ruptă.")]
     [InlineData("Un Mercedes B 180 CDI pare abandonat.")]
+    [InlineData("Blocul B 123 are fațada degradată")]
+    [InlineData("capac clasa B125 din fontă")]
+    [InlineData("stâlpul SB 1234")]
+    [InlineData("IS 2024")]
+    [InlineData("Mercedes B 180 CDI")]
+    [InlineData("AR 24 ORE")]
+    [InlineData("perioada 01.03.2026-30.09.2026")]
     [InlineData("Pe indicator scrie AR 24 ORE.")]
     // Dates
     [InlineData("Lucrare în perioada 01.03.2026-30.09.2026.")]
