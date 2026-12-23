@@ -243,13 +243,13 @@ public class ClaudeEnhancementService(
     /// </summary>
     internal static MessageParameters BuildMessageParameters(
         string systemPrompt, List<ContentBase> content, int maxTokens, ThinkingEffort effort, JsonElement outputSchema) => new()
-    {
-        Model = ClaudeConfiguration.Model,
-        MaxTokens = maxTokens,
-        OutputConfig = new OutputConfig { Effort = effort, OutputFormat = new OutputFormat { Schema = outputSchema } },
-        System = [new SystemMessage(systemPrompt)],
-        Messages = [new Message { Role = RoleType.User, Content = content }]
-    };
+        {
+            Model = ClaudeConfiguration.Model,
+            MaxTokens = maxTokens,
+            OutputConfig = new OutputConfig { Effort = effort, OutputFormat = new OutputFormat { Schema = outputSchema } },
+            System = [new SystemMessage(systemPrompt)],
+            Messages = [new Message { Role = RoleType.User, Content = content }]
+        };
 
     /// <summary>
     /// Returns the reply text only when the model finished normally (<c>end_turn</c>), joining every

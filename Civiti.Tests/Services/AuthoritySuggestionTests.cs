@@ -164,8 +164,14 @@ public class AuthoritySuggestionTests : IAsyncLifetime
             await context.SaveChangesAsync();
             context.Authorities.Add(new Authority
             {
-                Id = hall.LiveId, Name = "Primăria Sectorului 6", Email = "alt@example.com", County = "București",
-                City = "București", District = "Sector 6", IsActive = true, CreatedAt = DateTime.UtcNow
+                Id = hall.LiveId,
+                Name = "Primăria Sectorului 6",
+                Email = "alt@example.com",
+                County = "București",
+                City = "București",
+                District = "Sector 6",
+                IsActive = true,
+                CreatedAt = DateTime.UtcNow
             });
             await context.SaveChangesAsync();
         }

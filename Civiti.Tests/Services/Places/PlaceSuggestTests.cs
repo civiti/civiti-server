@@ -346,10 +346,23 @@ public class PlaceSuggestTests
     }
 
     [Theory]
-    [InlineData("str")] [InlineData("bd")] [InlineData("bld")] [InlineData("blvd")] [InlineData("b-dul")]
-    [InlineData("sos")] [InlineData("șos.")] [InlineData("cal")] [InlineData("al")] [InlineData("int")]
-    [InlineData("intr")] [InlineData("pta")] [InlineData("p-ța")] [InlineData("spl")] [InlineData("dr")]
-    [InlineData("fnd")] [InlineData("prel")]
+    [InlineData("str")]
+    [InlineData("bd")]
+    [InlineData("bld")]
+    [InlineData("blvd")]
+    [InlineData("b-dul")]
+    [InlineData("sos")]
+    [InlineData("șos.")]
+    [InlineData("cal")]
+    [InlineData("al")]
+    [InlineData("int")]
+    [InlineData("intr")]
+    [InlineData("pta")]
+    [InlineData("p-ța")]
+    [InlineData("spl")]
+    [InlineData("dr")]
+    [InlineData("fnd")]
+    [InlineData("prel")]
     public void Should_Know_The_Short_Street_Types(string text)
     {
         PlaceQuery.Parse($"{text} florilor").Readings[^1].Words[0].FullForms
@@ -357,9 +370,20 @@ public class PlaceSuggestTests
     }
 
     [Theory]
-    [InlineData("sg")] [InlineData("serg")] [InlineData("mr")] [InlineData("maior")] [InlineData("gen")]
-    [InlineData("col")] [InlineData("cpt")] [InlineData("lt")] [InlineData("slt")] [InlineData("dr")]
-    [InlineData("prof")] [InlineData("ing")] [InlineData("av")] [InlineData("sf")]
+    [InlineData("sg")]
+    [InlineData("serg")]
+    [InlineData("mr")]
+    [InlineData("maior")]
+    [InlineData("gen")]
+    [InlineData("col")]
+    [InlineData("cpt")]
+    [InlineData("lt")]
+    [InlineData("slt")]
+    [InlineData("dr")]
+    [InlineData("prof")]
+    [InlineData("ing")]
+    [InlineData("av")]
+    [InlineData("sf")]
     public void Should_Know_The_Short_Ranks(string text)
     {
         TypedWord word = PlaceQuery.Parse($"{text} popescu").Readings[^1].Words[0];
