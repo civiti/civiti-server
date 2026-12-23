@@ -275,6 +275,7 @@ public class PhotoDraftParserTests
     [InlineData("wa.me/40722123456")]
     [InlineData("Vezi goo.gl sau magazin.bg")]
     [InlineData("Vezi exemplu.online/pagina")]
+    [InlineData("Vezi exemplu.online sau exemplu.shop.")]
     public void IsAllowed_RefusesPlatesPhonesAndLinks(string text) => PhotoDraftTextRules.IsAllowed(text).Should().BeFalse();
 
     [Theory]

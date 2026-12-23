@@ -76,7 +76,7 @@ public sealed class ClaudePhotoDraftService(
                 "Photo draft answered in {DurationMs} ms: {PhotoCount} photos, {InputTokens} input tokens, {OutputTokens} output tokens, stop_reason {StopReason}",
                 ElapsedMs(startedAt), photoCount, response?.Usage?.InputTokens, response?.Usage?.OutputTokens, response?.StopReason);
 
-            var text = ClaudeEnhancementService.ReadCompletedText(logger, response, "photo draft");
+            var text = ClaudeEnhancementService.ReadCompletedText(logger, response, "photo draft", lastBlockOnly: true);
             if (text is null)
             {
                 return Fallback(NoDraftWarning);

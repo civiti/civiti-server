@@ -47,7 +47,7 @@ internal static partial class PhotoDraftTextRules
     // lower or upper case only, so a missing space after a full stop ("trotuar.Eu") is not read as a site.
     [GeneratedRegex(
         @"(?i:https?://|www\.)|\S@\S"
-        + @"|[\p{L}\p{N}-]\.(?:ro|com|net|org|eu|info|app|gov|edu|md|bg|ly|me|gl|RO|COM|NET|ORG|EU|INFO|APP|GOV|EDU|MD|BG|LY|ME|GL)" + End
+        + @"|[\p{L}\p{N}-]\.(?:ro|com|net|org|eu|info|app|gov|edu|md|bg|ly|me|gl|shop|store|online|xyz|RO|COM|NET|ORG|EU|INFO|APP|GOV|EDU|MD|BG|LY|ME|GL|SHOP|STORE|ONLINE|XYZ)" + End
         + @"|[\p{L}\p{N}-]\.(?:[a-z]{2,}|[A-Z]{2,})/\S")]
     private static partial Regex LinkRegex();
 

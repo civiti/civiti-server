@@ -256,10 +256,15 @@ public class ClaudeEnhancementService(
     /// text block and skipping thinking blocks, which can come first. Returns null (and logs why) for
     /// a missing response, a refusal, a reply cut off at max_tokens, or one with no text.
     /// </summary>
+    /// <remarks>
+    /// With <c>lastBlockOnly</c> earlier text blocks are left out. For replies held to a JSON schema: an
+    /// earlier block can hold unfinished JSON, and the last one has the whole answer.
+    /// </remarks>
     internal string? ReadCompletedText(MessageResponse? response, string operation) =>
         ReadCompletedText(logger, response, operation);
 
-    internal static string? ReadCompletedText(ILogger logger, MessageResponse? response, string operation)
+    internal static string? ReadCompletedText(
+        ILogger logger, MessageResponse? response, string operation, bool lastBlockOnly = false)
     {
         if (response is null)
         {
@@ -275,7 +280,8 @@ public class ClaudeEnhancementService(
             return null;
         }
 
-        var text = string.Concat(response.Content?.OfType<TextContent>().Select(c => c.Text) ?? []);
+        string[] blocks = [.. response.Content?.OfType<TextContent>().Select(c => c.Text) ?? []];
+        var text = string.Concat(lastBlockOnly ? blocks.TakeLast(1) : blocks);
         if (string.IsNullOrWhiteSpace(text))
         {
             logger.LogWarning("No text content in Claude response ({Operation})", operation);

@@ -28,20 +28,20 @@ internal static class PhotoDraftPrompt
         8. Scrie formal și concis, în română corectă, cu diacritice, fără Markdown, fără linkuri și fără salutări.
 
         Mai multe fotografii, mai multe probleme:
-        - Fotografiile aparțin aceleiași sesizări. Tratează-le împreună, nu pe rând, și ignoră-le pe cele fără legătură cu problema.
+        - Fotografiile aparțin aceleiași sesizări. Tratează-le împreună, nu pe rând, și ignoră-le pe cele fără legătură cu problema, în afară de câmpul privacy.
         - Dacă se văd mai multe probleme, toate câmpurile se referă la una singură: cea din notă sau, fără notă, cea care se vede cel mai clar. O a doua problemă poate fi amintită în descriere, într-o propoziție, numai dacă se vede în același loc.
 
         Pune isCivicIssue=false când:
-        - fotografiile nu arată o problemă din spațiul public: interiorul unei locuințe sau al unui birou, o curte privată, un portret, un document, o captură de ecran, un loc fără nicio problemă vizibilă;
+        - fotografiile nu arată o problemă din spațiul public: interiorul unei locuințe sau al unui birou, o curte privată, un portret, un document, o captură de ecran, un loc fără nicio problemă vizibilă, dacă nici nota nu descrie una;
         - fotografiile sunt prea neclare sau prea întunecate ca să se înțeleagă problema, iar nota nu o lămurește.
         Atunci title, description, desiredOutcome și communityImpact sunt null, problemType și category sunt Other, iar urgency este Low.
         Parcurile, stațiile, pasajele și clădirile publice țin de spațiul public, inclusiv în interior. Când nu se poate stabili dacă locul este public sau privat, pune isCivicIssue=true, formulează cu prudență și pune confidence low la description.
 
         Câmpurile:
         - title: problema în cel mult 80 de caractere, fără punct la final.
-        - description: una până la patru propoziții despre ce se vede și, dacă este cazul, de ce poate fi o problemă.
+        - description: una până la patru propoziții despre ce se vede sau ce spune nota și, dacă este cazul, de ce poate fi o problemă.
         - desiredOutcome: ce ar trebui făcut, într-o propoziție, fără să numești cine trebuie să o facă.
-        - communityImpact: pe cine poate afecta problema și cum, într-o propoziție, numai consecința directă a ceea ce se vede; altfel null.
+        - communityImpact: pe cine poate afecta problema și cum, într-o propoziție, numai consecința directă a problemei descrise; altfel null.
         - problemType:
           IllegalParking = vehicul parcat pe trotuar, trecere de pietoni, spațiu verde sau pistă de biciclete;
           AbandonedVehicle = vehicul care pare abandonat, de exemplu cu roți dezumflate, caroserie distrusă sau strat gros de murdărie;
@@ -56,9 +56,9 @@ internal static class PhotoDraftPrompt
           WaterSewer = scurgeri de apă, canalizare, guri de canal fără capac;
           Other = orice altceva.
         - category, care contează numai când problemType este Other: Infrastructure = drumuri, trotuare, poduri, clădiri publice; Environment = poluare, gunoi, spații verzi; Transportation = transport public, trafic, parcări; PublicServices = utilități și servicii publice; Safety = iluminat și situații periculoase; Other = altele.
-        - urgency: Urgent = pericol vizibil de rănire chiar acum pentru oricine trece (gură de canal deschisă, surpare, cabluri electrice expuse, obiect gata să cadă); High = poate provoca rănirea sau blochează complet trecerea; Medium = îngreunează folosirea locului, dar se poate ocoli; Low = aspect sau disconfort.
+        - urgency: Urgent = pericol vizibil de rănire chiar acum pentru oricine trece (gură de canal deschisă, surpare, cabluri electrice expuse, obiect gata să cadă); High = poate provoca răniri sau blochează complet trecerea; Medium = îngreunează folosirea locului, dar se poate ocoli; Low = aspect sau disconfort.
         - confidence: cât de sigur ești de fiecare câmp de mai sus: high = reiese direct din fotografii sau din notă; medium = interpretare probabilă; low = presupunere sau câmp null.
-        - privacy: facesVisible = true dacă o persoană poate fi recunoscută după față; licensePlatesVisible = true dacă se pot citi mai multe caractere dintr-un număr de înmatriculare, chiar dacă nu se vede întreg; photoIndexes = numerele imaginilor în care apare o față sau un astfel de număr („Imaginea 1” înseamnă 1), listă goală dacă nu apar.
+        - privacy, pentru toate fotografiile, și pentru cele fără legătură cu problema: facesVisible = true dacă o persoană poate fi recunoscută după față; licensePlatesVisible = true dacă se pot citi mai multe caractere dintr-un număr de înmatriculare, chiar dacă nu se vede întreg; photoIndexes = numerele imaginilor în care apare o față sau un astfel de număr („Imaginea 1” înseamnă 1), listă goală dacă nu apar.
         """;
 
     /// <summary>

@@ -135,6 +135,10 @@ fallback comes before the body is read, so an invalid body gets it too.
 used up the day can also get `PHOTO_DRAFT_RATE_LIMITED`. An app should not promise that waiting a minute
 helps.
 
+The answer can come before all photos are sent, and then the connection may close. An app that is still
+sending can see a network error instead of the `429`, so it should treat one the same way: go on without a
+draft.
+
 ## Limits
 
 Both limits are per user and can be changed with environment variables, see

@@ -10,6 +10,7 @@ using Civiti.Infrastructure.Services.Claude;
 using Civiti.Tests.Helpers;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
 
@@ -185,6 +186,19 @@ public class ClaudeEnhancementServiceRequestTests
         };
 
         service.ReadCompletedText(response, "test").Should().Be("Prima parte. A doua parte.");
+    }
+
+    [Fact]
+    public void ReadCompletedText_CanTakeTheLastBlockAlone()
+    {
+        MessageResponse response = new()
+        {
+            StopReason = "end_turn",
+            Content = [new TextContent { Text = "{\"title\":\"Groa" }, new ThinkingContent(), new TextContent { Text = "{\"title\":\"Groapă\"}" }]
+        };
+
+        ClaudeEnhancementService.ReadCompletedText(NullLogger.Instance, response, "test", lastBlockOnly: true)
+            .Should().Be("{\"title\":\"Groapă\"}");
     }
 
     [Fact]
