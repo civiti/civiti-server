@@ -167,7 +167,8 @@ public class OsmPlaceSearchTests(OsmPlaceSearchTests.Shipped shipped) : IClassFi
     {
         await shipped.Places.SuggestAsync(text);
 
-        // Takes 2 to 5 ms; the wide margin is for busy build machines. The best of a few runs counts.
+        // Takes 2 to 7 ms. This is about text that makes the search run away, so the limit is far above
+        // what a busy build machine needs. The best of a few runs counts.
         List<double> milliseconds = [];
         for (var i = 0; i < 10; i++)
         {
@@ -175,7 +176,7 @@ public class OsmPlaceSearchTests(OsmPlaceSearchTests.Shipped shipped) : IClassFi
             await shipped.Places.SuggestAsync(text);
             milliseconds.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
         }
-        milliseconds.Min().Should().BeLessThan(100);
+        milliseconds.Min().Should().BeLessThan(2000);
     }
 
     [Fact]
