@@ -10,6 +10,7 @@ using Civiti.Application.Responses.Comments;
 using Civiti.Application.Responses.Common;
 using Civiti.Application.Responses.Gamification;
 using Civiti.Application.Responses.Issues;
+using Civiti.Application.Responses.Places;
 using Civiti.Application.Responses.User;
 using Swashbuckle.AspNetCore.Filters;
 
@@ -476,6 +477,67 @@ public class AuthorityListResponseExample : IExamplesProvider<AuthorityListRespo
             Email = "contact@sector2.ro",
             City = "București",
             District = "Sector 2"
+        };
+    }
+}
+
+/// <summary>
+/// Example provider for PlaceSuggestionsResponse
+/// </summary>
+public class PlaceSuggestionsResponseExample : IExamplesProvider<PlaceSuggestionsResponse>
+{
+    public PlaceSuggestionsResponse GetExamples()
+    {
+        return new PlaceSuggestionsResponse
+        {
+            Items =
+            [
+                new PlaceSuggestion
+                {
+                    Label = "Strada Reșița 14",
+                    SecondaryText = "Sector 4",
+                    Kind = PlaceKinds.Address,
+                    Address = "Strada Reșița 14, București",
+                    Latitude = 44.38429,
+                    Longitude = 26.10154,
+                    District = "Sector 4",
+                    IsExact = true
+                },
+                new PlaceSuggestion
+                {
+                    Label = "Piața Reșița 14",
+                    SecondaryText = "Sector 4",
+                    Kind = PlaceKinds.Address,
+                    Address = "Piața Reșița 14, București",
+                    Latitude = 44.37944,
+                    Longitude = 26.0994,
+                    District = "Sector 4",
+                    IsExact = false
+                }
+            ],
+            Attribution = "© OpenStreetMap contributors (ODbL). Limitele sectoarelor: ANCPI (CC BY 4.0)"
+        };
+    }
+}
+
+/// <summary>
+/// Example provider for PlaceReverseResponse
+/// </summary>
+public class PlaceReverseResponseExample : IExamplesProvider<PlaceReverseResponse>
+{
+    public PlaceReverseResponse GetExamples()
+    {
+        return new PlaceReverseResponse
+        {
+            InServiceArea = true,
+            District = "Sector 1",
+            Address = "Bulevardul Dacia 71, București",
+            Street = "Bulevardul Dacia",
+            HouseNumber = "71",
+            DistanceMeters = 17,
+            NearDistrictBorder = true,
+            NearbyDistricts = ["Sector 2"],
+            Attribution = "© OpenStreetMap contributors (ODbL). Limitele sectoarelor: ANCPI (CC BY 4.0)"
         };
     }
 }

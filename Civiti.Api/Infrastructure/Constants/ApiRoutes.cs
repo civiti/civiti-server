@@ -67,6 +67,13 @@ public static class ApiRoutes
         public const string ById = "/{id:guid}";
     }
 
+    public static class Places
+    {
+        public const string Base = $"{ApiBase}/places";
+        public const string Suggest = "/suggest";
+        public const string Reverse = "/reverse";
+    }
+
     public static class Utility
     {
         public const string Base = ApiBase;

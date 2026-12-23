@@ -23,6 +23,7 @@ using Civiti.Infrastructure.Services.Jwks;
 using Civiti.Infrastructure.Services.McpAdmin;
 using Civiti.Infrastructure.Services.Moderation;
 using Civiti.Infrastructure.Services.NotificationOutbox;
+using Civiti.Infrastructure.Services.Places;
 using Civiti.Infrastructure.Services.Poster;
 using Civiti.Infrastructure.Services.Push;
 using Civiti.Infrastructure.Services.Supabase;
@@ -41,6 +42,7 @@ WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 // Configure Serilog
 Log.Logger = new LoggerConfiguration()
     .ReadFrom.Configuration(builder.Configuration)
+    .Filter.ByExcluding(PlacesLogFilter.HasPrivateQuery)
     .WriteTo.Console()
     .WriteTo.File("logs/civiti-.txt", rollingInterval: RollingInterval.Day)
     .CreateLogger();
@@ -557,6 +559,7 @@ builder.Services.AddScoped<IIssueService, IssueService>();
 builder.Services.AddScoped<IAdminService, AdminService>();
 builder.Services.AddScoped<IGamificationService, GamificationService>();
 builder.Services.AddScoped<IAuthorityService, AuthorityService>();
+builder.Services.AddPlaceSearch(); // București addresses, kept in memory
 builder.Services.AddScoped<IActivityService, ActivityService>();
 builder.Services.AddScoped<ICommentService, CommentService>();
 builder.Services.AddScoped<IContentModerationService, OpenAIModerationService>();
@@ -689,6 +692,7 @@ app.MapIssueEndpoints();
 app.MapAdminEndpoints();
 app.MapGamificationEndpoints();
 app.MapAuthorityEndpoints();
+app.MapPlacesEndpoints();
 app.MapUtilityEndpoints(); // Utility endpoints (categories, etc.)
 app.MapJwksEndpoints(); // JWKS management and monitoring endpoints
 app.MapDevAuthEndpoints(); // Development-only endpoints for testing
