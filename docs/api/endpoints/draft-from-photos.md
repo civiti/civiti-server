@@ -100,7 +100,7 @@ fallback comes before the body is read, so an invalid body gets it too.
 | `401` | empty | No valid token, or no profile |
 | `403` | `ProblemDetails` with `title` `Account Deleted` | The account is deleted |
 | `413` | `{ "error": "The request is larger than 6 MB" }` | The body is over the limit |
-| `415` | empty | The content type is not JSON |
+| `415` | empty | The content type is not JSON, or it names an unknown charset |
 | `429` | `{ "error": "…", "code": "PHOTO_DRAFT_RATE_LIMITED" }` | More than 3 requests within a minute |
 | `429` | `{ "error": "…", "code": "PHOTO_DRAFT_DAILY_LIMIT" }` | More than 20 drafts today, in Romanian time |
 

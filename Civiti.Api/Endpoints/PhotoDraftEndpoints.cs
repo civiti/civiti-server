@@ -127,6 +127,11 @@ public static class PhotoDraftEndpoints
         {
             return (null, Results.BadRequest(new { error = ex.Message }));
         }
+        catch (InvalidOperationException)
+        {
+            // The content type names a charset that .NET does not know.
+            return (null, Results.StatusCode(StatusCodes.Status415UnsupportedMediaType));
+        }
         catch (Exception ex) when (ex is JsonException or BadHttpRequestException)
         {
             return (null, InvalidBody());

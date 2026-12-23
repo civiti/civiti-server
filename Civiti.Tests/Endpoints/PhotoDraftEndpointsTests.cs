@@ -279,6 +279,22 @@ public class PhotoDraftEndpointsTests
         VerifyNoDraftWasMade();
     }
 
+    [Theory]
+    [InlineData("nope", HttpStatusCode.UnsupportedMediaType)]
+    [InlineData("utf-7", HttpStatusCode.UnsupportedMediaType)]
+    [InlineData("utf-8", HttpStatusCode.OK)]
+    [InlineData("UTF-8", HttpStatusCode.OK)]
+    public async Task UnknownCharset_Is415(string charset, HttpStatusCode expected)
+    {
+        await using EndpointTestHost host = await StartAsync();
+        ByteArrayContent content = new(Encoding.UTF8.GetBytes(OnePhoto));
+        content.Headers.TryAddWithoutValidation("Content-Type", $"application/json; charset={charset}");
+
+        using HttpResponseMessage response = await host.Client.SendAsync(Post(content));
+
+        response.StatusCode.Should().Be(expected);
+    }
+
     // Development is included because bad requests are thrown there and would end up as a 500.
     [Theory]
     [InlineData("Production", false)]
