@@ -22,6 +22,7 @@ public class AppleTokenRevokerTests
     {
         public List<(string Url, Dictionary<string, string> Form)> Requests { get; } = [];
         public HttpStatusCode TokenStatus { get; set; } = HttpStatusCode.OK;
+        public HttpStatusCode RevokeStatus { get; set; } = HttpStatusCode.OK;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -29,7 +30,7 @@ public class AppleTokenRevokerTests
             Requests.Add((request.RequestUri!.ToString(), form.ToDictionary(p => p.Key, p => p.Value.ToString())));
 
             var isTokenRequest = request.RequestUri.AbsolutePath == "/auth/token";
-            return new HttpResponseMessage(isTokenRequest ? TokenStatus : HttpStatusCode.OK)
+            return new HttpResponseMessage(isTokenRequest ? TokenStatus : RevokeStatus)
             {
                 Content = new StringContent(isTokenRequest ? """{"access_token":"access","refresh_token":"refresh"}""" : "")
             };
@@ -92,6 +93,15 @@ public class AppleTokenRevokerTests
 
         (await CreateRevoker().RevokeAsync("used-code")).Should().BeFalse();
         _apple.Requests.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task RevokeAsync_ReturnsFalse_WhenAppleRefusesToRevoke()
+    {
+        _apple.RevokeStatus = HttpStatusCode.BadRequest;
+
+        (await CreateRevoker().RevokeAsync("the-code")).Should().BeFalse();
+        _apple.Requests.Should().HaveCount(2);
     }
 
     [Theory]
