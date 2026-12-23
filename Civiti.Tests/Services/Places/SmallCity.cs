@@ -42,7 +42,7 @@ internal static class SmallCity
                 Number(5, 44.4902, 26.112), Number(3, 44.4902, 26.149), Number(5, 44.4902, 26.150),
                 Number(7, 44.4902, 26.151), Number(9, 44.4902, 26.1520), Number(9, 44.4902, 26.1525)),
             Street("Intrarea Serelor", 2, [(44.475, 26.12), (44.475, 26.121)], Number(5, 44.4752, 26.1205)) with { Importance = 5 },
-            Street("Șoseaua Viilor", 2, [(44.47, 26.12), (44.47, 26.15)], Number(5, 44.4702, 26.125)) with
+            Street("Șoseaua Viilor", 2, [(44.47, 26.12), (44.47, 26.15)], Number(5, 44.4702, 26.125), Number(8, 44.4698, 26.128)) with
             {
                 Importance = 90,
                 Aliases = [new StreetAlias("Intrarea Serelor", IsOld: false)]

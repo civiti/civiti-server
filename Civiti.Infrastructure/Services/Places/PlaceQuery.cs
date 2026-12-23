@@ -67,7 +67,7 @@ internal sealed partial class PlaceQuery
         Sector = sector;
     }
 
-    [GeneratedRegex("^(?<low>[1-9][0-9]{0,3})(?<suffix>bis|[a-z]{1,2}[0-9]{0,2})?(-(?<high>[1-9][0-9]{0,3})(?<highSuffix>bis|[a-z])?)?$")]
+    [GeneratedRegex("^(?<low>[1-9][0-9]{0,3})(?<suffix>bis|[a-z]{1,2}[0-9]{0,2})?(-(?<high>[1-9][0-9]{0,3})(?<highSuffix>bis|[a-z][0-9]{0,2})?)?$")]
     private static partial Regex HouseNumberPattern();
 
     public static PlaceQuery Parse(string text)
@@ -96,6 +96,10 @@ internal sealed partial class PlaceQuery
             {
                 parts.Add(part);
             }
+            else if (part.IndexOf('-') is var dash && HouseNumberPattern().IsMatch(part[(dash + 1)..]))
+            {
+                parts.AddRange(part[..dash], part[(dash + 1)..]); // "decebal-25-29"
+            }
             else
             {
                 parts.AddRange(part.Split('-', StringSplitOptions.RemoveEmptyEntries));
@@ -119,23 +123,28 @@ internal sealed partial class PlaceQuery
                 continue;
             }
             numbers++;
-            // "5 a" and "5 bis" are one number, but "13 s" may be the start of "13 Septembrie".
-            var hasSuffix = i + 1 < words.Count && words[i].All(char.IsDigit)
-                && (words[i + 1] == "bis" || words[i + 1] is [>= 'a' and <= 'z']);
-            if (hasSuffix)
-            {
-                Add(words, i, 2);
-            }
-            Add(words, i, 1);
+            AddNumber(words, i);
             // "carol 1-20" is number 20 on Carol I
             if (forced < 0 && words[i].Split('-') is [var first, var second])
             {
-                Add([.. words[..i], first, second, .. words[(i + 1)..]], i + 1, 1, splitsRange: true);
+                AddNumber([.. words[..i], first, second, .. words[(i + 1)..]], i + 1, splitsRange: true);
             }
         }
         Add(words, -1, 0);
 
         return new PlaceQuery(readings, sector);
+
+        void AddNumber(List<string> from, int at, bool splitsRange = false)
+        {
+            // "5 a" and "5 bis" are one number, but "13 s" may be the start of "13 Septembrie".
+            var hasSuffix = at + 1 < from.Count && from[at].All(char.IsDigit)
+                && (from[at + 1] == "bis" || from[at + 1] is [>= 'a' and <= 'z']);
+            if (hasSuffix)
+            {
+                Add(from, at, 2, splitsRange);
+            }
+            Add(from, at, 1, splitsRange);
+        }
 
         void Add(List<string> from, int at, int length, bool splitsRange = false)
         {

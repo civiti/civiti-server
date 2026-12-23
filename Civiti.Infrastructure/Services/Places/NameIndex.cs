@@ -238,8 +238,9 @@ internal sealed class NameIndex
             }
 
             var isBefore = pairs[i] < previous;
-            // "15 noiembrie 19" is not number 15 on "19 Noiembrie".
-            if (isBefore && typed[i].IsNumeric && reading.Number is not null)
+            // "15 noiembrie 19" is not number 15 on "19 Noiembrie", but "septembrie 13, 90" is number 90 on
+            // "13 Septembrie".
+            if (isBefore && typed[i].IsNumeric && i >= reading.AfterNumber)
             {
                 return null;
             }

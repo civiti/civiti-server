@@ -136,21 +136,27 @@ internal sealed class PlaceIndex
 
     /// <summary>
     /// A large street that has a name only as its other or former one does not come before the street
-    /// that is really called that.
+    /// that is really called that, unless only the large one has the number: "Calea Dorobanți 168" is on
+    /// Calea Dorobanților, and not on the short piece with the other spelling.
     /// </summary>
     private void PutOwnNamesFirst(List<Candidate> candidates, int sector)
     {
-        var lowest = candidates
+        List<Candidate> ownNames = [.. candidates
             .Where(c => c.Match is { IsWhole: true, IsAlias: false } && c.Entry < _data.Streets.Length)
-            .Where(c => sector == 0 || IsInSector(c.Entry, sector))
-            .Select(c => c.Score).DefaultIfEmpty(float.MaxValue).Min();
+            .Where(c => sector == 0 || IsInSector(c.Entry, sector))];
+        var lowest = LowestScore(ownNames);
+        var lowestWithNumber = LowestScore(ownNames.Where(HasTheNumber));
         for (var i = 0; i < candidates.Count; i++)
         {
-            if (candidates[i].Match.IsAlias && candidates[i].Score >= lowest)
+            var limit = HasTheNumber(candidates[i]) ? lowestWithNumber : lowest;
+            if (candidates[i].Match.IsAlias && candidates[i].Score >= limit)
             {
-                candidates[i] = candidates[i] with { Score = lowest - 1 };
+                candidates[i] = candidates[i] with { Score = limit - 1 };
             }
         }
+
+        static bool HasTheNumber(Candidate c) => c.Number?.Fit is NumberFit.Exact or NumberFit.SameBuilding;
+        static float LowestScore(IEnumerable<Candidate> of) => of.Select(c => c.Score).DefaultIfEmpty(float.MaxValue).Min();
     }
 
     private List<Candidate> Collect(PlaceQuery query, NameIndex.WordCache cache, GeoPoint? near, bool lenient)

@@ -72,6 +72,9 @@ public class PlaceSuggestTests
     [InlineData("1 decembrie 1918 12", "Bulevardul 1 Decembrie 1918 nr. 12")]
     [InlineData("bd 1 decembrie 1918 33a", "Bulevardul 1 Decembrie 1918 nr. 33A")]
     [InlineData("1 decembrie 12", "Bulevardul 1 Decembrie 1918 nr. 12")]
+    [InlineData("septembrie 13 90", "Calea 13 Septembrie 90")] // the name the other way round
+    [InlineData("septembrie 13, 90", "Calea 13 Septembrie 90")]
+    [InlineData("septembrie 13 nr 90", "Calea 13 Septembrie 90")]
     public void Should_Tell_The_House_Number_From_Digits_In_The_Name(string text, string expected)
     {
         Suggest(text)[0].Label.Should().Be(expected);
@@ -99,6 +102,15 @@ public class PlaceSuggestTests
         suggestions[0].Label.Should().Be(expected);
         suggestions[0].IsExact.Should().BeTrue();
         suggestions.Should().NotContain(s => s.IsExact && s.Label != expected);
+    }
+
+    [Theory]
+    [InlineData("Strada Lungă-49-53", "Strada Lungă 49-53")]
+    [InlineData("1 decembrie 1918-33-35", "Bulevardul 1 Decembrie 1918 nr. 33-35")]
+    [InlineData("carol 1 - 12 bis", "Bulevardul Carol I 12 bis")]
+    public void Should_Keep_All_Of_A_Number_After_A_Dash(string text, string expected)
+    {
+        Suggest(text)[0].Label.Should().Be(expected);
     }
 
     [Theory]
@@ -180,6 +192,15 @@ public class PlaceSuggestTests
     {
         Suggest(text).Select(s => (s.Label, s.SecondaryText)).Should().StartWith(
             [($"Intrarea Serelor{number}", "Sector 2"), ($"Șoseaua Viilor{number}", "Sector 2 (alt nume: Intrarea Serelor)")]);
+    }
+
+    [Fact]
+    public void Should_Find_A_Number_On_The_Street_That_Has_It()
+    {
+        PlaceSuggestion first = Suggest("intrarea serelor 8")[0];
+
+        first.Label.Should().Be("Șoseaua Viilor 8", "the street really called that has no number 8");
+        first.IsExact.Should().BeTrue();
     }
 
     [Fact]
