@@ -105,6 +105,41 @@ public class ClaudeEnhancementServiceRequestTests
         body.RootElement.TryGetProperty("temperature", out _).Should().BeFalse();
     }
 
+    // The whole body on purpose, unlike the checks above: another feature that shares the request
+    // builder must not be able to change what the text features send. Only the prompts are left out,
+    // because their wording is free to change.
+    private static string ExpectedTextRequest(string system, string user) =>
+        $$$"""{"max_tokens":{{{ClaudeConfiguration.DefaultMaxTokens}}},"stream":false,"output_config":{"effort":"{{{ClaudeConfiguration.Effort}}}"},"model":"{{{ClaudeConfiguration.Model}}}","messages":[{"role":"user","content":[{"type":"text","text":{{{user}}}}]}],"system":[{"type":"text","text":{{{system}}}}]}""";
+
+    private static void AssertIsExactlyTheTextRequest(string body)
+    {
+        using var json = JsonDocument.Parse(body);
+        var system = json.RootElement.GetProperty("system")[0].GetProperty("text").GetRawText();
+        var user = json.RootElement.GetProperty("messages")[0].GetProperty("content")[0].GetProperty("text").GetRawText();
+
+        body.Should().Be(ExpectedTextRequest(system, user));
+    }
+
+    [Fact]
+    public async Task EnhanceTextAsync_SendsExactlyTheTextRequest()
+    {
+        var handler = new FakeAnthropicHandler("end_turn", """{"enhancedDescription":"Text."}""");
+
+        await CreateService(handler).EnhanceTextAsync(SampleEnhanceRequest(), Guid.NewGuid());
+
+        AssertIsExactlyTheTextRequest(handler.RequestBodies.Should().ContainSingle().Subject);
+    }
+
+    [Fact]
+    public async Task GeneratePetitionBodyAsync_SendsExactlyTheTextRequest()
+    {
+        var handler = new FakeAnthropicHandler("end_turn", "Nucleu.");
+
+        await CreateService(handler).GeneratePetitionBodyAsync(SamplePetitionRequest(), Guid.NewGuid());
+
+        AssertIsExactlyTheTextRequest(handler.RequestBodies.Should().ContainSingle().Subject);
+    }
+
     [Theory]
     [InlineData("refusal")]
     [InlineData("max_tokens")]
