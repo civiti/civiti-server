@@ -40,8 +40,8 @@ public class PhotoDraftEndpointsTests
     public PhotoDraftEndpointsTests()
     {
         _users.Setup(u => u.GetUserIdAsync(It.IsAny<string>(), It.IsAny<CancellationToken>())).ReturnsAsync(ProfileId);
-        _users.Setup(u => u.GetUserProfileAsync("ana")).ReturnsAsync(new UserProfileResponse { Id = ProfileId });
-        _users.Setup(u => u.GetUserProfileAsync("deleted")).ThrowsAsync(new AccountDeletedException());
+        _users.Setup(u => u.GetUserIdAsync("without-profile", It.IsAny<CancellationToken>())).ReturnsAsync((Guid?)null);
+        _users.Setup(u => u.GetUserIdAsync("deleted", It.IsAny<CancellationToken>())).ThrowsAsync(new AccountDeletedException());
         Answer(PhotoDraftResult.From(new PhotoDraftResponse { IsCivicIssue = true }));
     }
 

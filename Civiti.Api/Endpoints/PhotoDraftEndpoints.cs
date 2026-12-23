@@ -39,11 +39,11 @@ public static class PhotoDraftEndpoints
                 return Results.Unauthorized();
             }
 
-            // Get internal user ID for the limits
-            UserProfileResponse? userProfile;
+            // Only the ID, for the limits: a refused request should cost as little as possible.
+            Guid? userId;
             try
             {
-                userProfile = await userService.GetUserProfileAsync(supabaseUserId);
+                userId = await userService.GetUserIdAsync(supabaseUserId, httpContext.RequestAborted);
             }
             catch (AccountDeletedException)
             {
@@ -53,13 +53,13 @@ public static class PhotoDraftEndpoints
                     title: "Account Deleted");
             }
 
-            if (userProfile == null)
+            if (userId is not { } userProfileId)
             {
                 return Results.Unauthorized();
             }
 
             // Before the body is read, so a user over the limit cannot make the server read more photos.
-            if (draftService.CheckBeforeReading(userProfile.Id) is { } final)
+            if (draftService.CheckBeforeReading(userProfileId) is { } final)
             {
                 return ToResult(final);
             }
@@ -76,7 +76,7 @@ public static class PhotoDraftEndpoints
                 return Results.BadRequest(new { error });
             }
 
-            return ToResult(await draftService.CreateDraftAsync(request, userProfile.Id, httpContext.RequestAborted));
+            return ToResult(await draftService.CreateDraftAsync(request, userProfileId, httpContext.RequestAborted));
         })
         .WithMetadata(new RequestSizeLimitAttribute(PhotoDraftLimits.MaxRequestBytes))
         .Accepts<DraftFromPhotosRequest>("application/json")
