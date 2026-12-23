@@ -90,6 +90,15 @@ public class OsmPlaceSearchTests(OsmPlaceSearchTests.Shipped shipped) : IClassFi
         (await places.SuggestAsync(text)).Items.Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task Should_Answer_Text_That_Is_Too_Long_With_An_Empty_List()
+    {
+        OsmPlaceSearch places = new(NullLogger<OsmPlaceSearch>.Instance, () => throw new InvalidDataException("not needed"));
+
+        (await places.SuggestAsync(new string('a', 1_000_000))).Items.Should().BeEmpty();
+        (await shipped.Places.SuggestAsync("resita 14".PadRight(IPlaceSearch.MaxQueryLength))).Items.Should().NotBeEmpty();
+    }
+
     [Theory]
     [InlineData("constantin alexandru gheorghe ion nicolae vasile stefan mihai")]
     [InlineData("zzzzzz qqqqq xxxxxx")]

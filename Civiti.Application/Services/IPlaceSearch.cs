@@ -15,8 +15,9 @@ public interface IPlaceSearch
     public const int MaxQueryLength = 120;
 
     /// <summary>
-    /// Suggestions for the text typed so far, best first. Text too short to mean anything gives an
-    /// empty list. A position, when given, moves nearer results up.
+    /// Suggestions for the text typed so far, best first. Text too short to mean anything, or longer
+    /// than <see cref="MaxQueryLength"/>, gives an empty list. A position, when given, moves nearer
+    /// results up.
     /// </summary>
     /// <exception cref="PlaceSearchUnavailableException">The data could not be loaded.</exception>
     Task<PlaceSuggestionsResponse> SuggestAsync(

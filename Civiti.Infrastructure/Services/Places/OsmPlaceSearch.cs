@@ -34,7 +34,7 @@ public sealed class OsmPlaceSearch : IPlaceSearch
     {
         PlaceSuggestionsResponse response = new() { Attribution = PlaceIndex.Attribution };
         // One letter matches half the city, so it is answered without waiting for the data.
-        if (query is null || query.Count(char.IsLetterOrDigit) < 2)
+        if (query is null || query.Length > IPlaceSearch.MaxQueryLength || query.Count(char.IsLetterOrDigit) < 2)
         {
             return response;
         }
