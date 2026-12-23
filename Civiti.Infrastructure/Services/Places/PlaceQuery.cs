@@ -147,8 +147,9 @@ internal sealed partial class PlaceQuery
                 {
                     continue;
                 }
-                var isLast = unfinished && i == from.Count - 1;
-                name.Add(new TypedWord(from[i], PlaceText.FullForms(from[i]), isLast));
+                // The second 1 of "1/1" is a flat, not the start of "13 Septembrie".
+                var isFlat = at >= 0 && i > at && from[i].All(char.IsDigit);
+                name.Add(new TypedWord(from[i], PlaceText.FullForms(from[i]), unfinished && i == from.Count - 1 && !isFlat));
                 if (at >= 0 && i > at)
                 {
                     nameAfter++;

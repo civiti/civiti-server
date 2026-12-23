@@ -11,10 +11,12 @@ namespace Civiti.Infrastructure.Services.Places;
 /// <param name="NamesLandmark">Whether a word such as "parcul" or "metrou" was typed and matched.</param>
 /// <param name="IsWhole">Whether the name and the words typed are the same, up to the street type.</param>
 /// <param name="ReadsOneAsNumeral">Whether a typed 1 was taken for the "I" of "Carol I".</param>
+/// <param name="WordsLeftOut">How many of the words typed are not in the name.</param>
 /// <param name="NumbersLeftOut">How many of the numbers typed are neither in the name nor the house number.</param>
 internal readonly record struct NameMatch(
     int Entry, float Score, float Quality, float Coverage, string Name, bool IsAlias = false, bool IsOldName = false,
-    bool NamesLandmark = false, bool IsWhole = false, bool ReadsOneAsNumeral = false, int NumbersLeftOut = 0);
+    bool NamesLandmark = false, bool IsWhole = false, bool ReadsOneAsNumeral = false,
+    int WordsLeftOut = 0, int NumbersLeftOut = 0);
 
 /// <summary>
 /// Finds names by the words typed, in any order, unfinished or with a typing mistake. There are only
@@ -190,9 +192,9 @@ internal sealed class NameIndex
         Pair(name, typed, found, longestFirst, pairs);
 
         float matchedWeight = 0, quality = 0, covered = 0, adjustment = 0;
-        int previous = -1, missed = 0, missedLetters = 0, matchedLetters = 0, numbersLeftOut = 0;
+        int previous = -1, missed = 0, missedLetters = 0, matchedLetters = 0, ranksLeftOut = 0, numbersLeftOut = 0;
         bool inOrder = true, onlyTypes = true, typeMatched = false, namesLandmark = false, isUnfinished = false;
-        bool hasType = name.Count > 0 && _words[name.Start].IsStreetType, readsOneAsNumeral = false;
+        bool hasType = name.Count > 0 && _words[name.Start].IsStreetType, readsOneAsNumeral = false, isFarFetched = false;
 
         for (var i = 0; i < typed.Length; i++)
         {
@@ -224,6 +226,7 @@ internal sealed class NameIndex
                         adjustment -= 22;
                         break;
                     case WordRole.Name when typed[i].IsMisspelledRank:
+                        ranksLeftOut++;
                         adjustment -= 8;
                         break;
                     default:
@@ -256,6 +259,12 @@ internal sealed class NameIndex
             isUnfinished = typed[i].CanBeUnfinished && closeness.Completeness < 1;
             namesLandmark |= closeness is { Quality: > 0.9f, Completeness: > 0.7f } && PlaceText.IsLandmarkWord(_tokens[hit.Token]);
             readsOneAsNumeral |= hit.IsNumeral && typed[i].IsNumeric;
+            isFarFetched |= closeness.Quality < 0.45f;
+        }
+        // "leordina 1/3" is number 1 on Strada Leordina, not number 3 on "Ferdinand I".
+        if (readsOneAsNumeral && isFarFetched)
+        {
+            return null;
         }
 
         if (matchedWeight == 0)
@@ -280,7 +289,8 @@ internal sealed class NameIndex
         score += inOrder ? 2 : 0;
         score -= name.IsOld ? 8 : name.IsAlias ? 1 : 0;
         return new NameMatch(name.Entry, score, quality, coverage, name.Text, name.IsAlias, name.IsOld, namesLandmark,
-            IsWhole: quality > 0.97f && coverage > 0.97f && adjustment > -5 && missed == 0, readsOneAsNumeral, numbersLeftOut);
+            IsWhole: quality > 0.97f && coverage > 0.97f && adjustment > -5 && missed == 0, readsOneAsNumeral,
+            missed + ranksLeftOut, numbersLeftOut);
     }
 
     /// <summary>How close a typed word is to a word of the index.</summary>

@@ -54,6 +54,8 @@ public class OsmPlaceSearchTests(OsmPlaceSearchTests.Shipped shipped) : IClassFi
     [InlineData("nicolae nicoleanu 30", "Strada Nicolae Nicoleanu 30", "Sector 1")]
     [InlineData("daniel danielopolu 10", "Strada Daniel Danielopolu 10", "Sector 1")]
     [InlineData("ferdinand 1 20", "Bulevardul Ferdinand I 20", "Sector 2")]
+    [InlineData("mihai bravu 1/3", "Șoseaua Mihai Bravu 1", "Sector 2")]
+    [InlineData("leordina 1/3", "Strada Leordina 1", "Sector 1")]
     [InlineData("Bulevardul 1 Decembrie 1918 – 12", "Bulevardul 1 Decembrie 1918 nr. 12", "Sector 3")]
     [InlineData("Str Resita nr 14 cod postal 040123", "Strada Reșița 14", "Sector 4")]
     [InlineData("Strada Reșița 14, Municipiul București", "Strada Reșița 14", "Sector 4")]

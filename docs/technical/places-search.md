@@ -69,7 +69,7 @@ Once or twice a year is enough: streets change slowly.
 
 A house number is never dropped or changed; a number that cannot be a house number (0, 14000) gives no
 suggestions unless it is part of a name. Of two numbers after the name ("14/3", "14 3") the second is a
-flat, unless the first belongs to the name ("carol 1/20"). If the number is known, `isExact` is true. If
+flat ("carol davila 1/20"), unless the first belongs to the name ("carol 1/20"). If the number is known, `isExact` is true. If
 not, the position is estimated between its neighbours, on the street, and `isExact` is false. A number
 inside a known range (51 in 49-53) counts as known.
 

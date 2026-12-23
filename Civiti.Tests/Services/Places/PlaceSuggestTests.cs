@@ -106,7 +106,21 @@ public class PlaceSuggestTests
     [InlineData("bd carol 1")]
     public void Should_Offer_Both_When_A_One_Can_Be_The_Name_Or_The_House(string text)
     {
-        Suggest(text).Select(s => s.Label).Should().BeEquivalentTo("Bulevardul Carol I", "Bulevardul Carol I 1");
+        Suggest(text).Take(2).Select(s => s.Label).Should().BeEquivalentTo("Bulevardul Carol I", "Bulevardul Carol I 1");
+    }
+
+    [Theory]
+    [InlineData("carol davila 1/2")]
+    [InlineData("carol davila 1 2")]
+    [InlineData("str carol davila 1, 20")]
+    [InlineData("carol davila 1/1")]
+    public void Should_Not_Take_The_House_For_The_Numeral_Of_Another_Name(string text)
+    {
+        PlaceSuggestion first = Suggest(text)[0];
+
+        first.Label.Should().Be("Strada Doctor Carol Davila 1", "the second number is the flat");
+        first.IsExact.Should().BeTrue();
+        Suggest(text).Should().NotContain(s => s.Label.StartsWith("Bulevardul Carol I"));
     }
 
     [Theory]

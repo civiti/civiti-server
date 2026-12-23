@@ -111,9 +111,11 @@ internal sealed class PlaceIndex
             candidates.RemoveAll(c => c.Match.Quality < 0.8f);
         }
 
-        // A number is left out only when no name explains it: "carol 1/20/3" is not number 1.
-        var leftOut = candidates.Select(c => c.Match.NumbersLeftOut).DefaultIfEmpty(0).Min();
-        candidates.RemoveAll(c => c.Match.NumbersLeftOut > leftOut);
+        // A number is left out only when no name explains it: "carol 1/20" is number 20 on Carol I. Words
+        // come first: "carol davila 1/2" is number 1 on Carol Davila, flat 2.
+        var words = candidates.Select(c => c.Match.WordsLeftOut).DefaultIfEmpty(0).Min();
+        var numbers = candidates.Where(c => c.Match.WordsLeftOut == words).Select(c => c.Match.NumbersLeftOut).DefaultIfEmpty(0).Min();
+        candidates.RemoveAll(c => c.Match.NumbersLeftOut > numbers || numbers > 0 && c.Match.WordsLeftOut > words);
         // "carol 1-20" is number 20 on Carol I, not the numbers 1 to 20 on another street.
         if (candidates.Any(c => c.SplitsRange && c.Match.IsWhole))
         {
