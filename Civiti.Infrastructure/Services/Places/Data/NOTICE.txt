@@ -1,0 +1,20 @@
+bucharest-places.bin.gz
+
+Streets, house numbers and landmarks
+    © OpenStreetMap contributors
+    https://www.openstreetmap.org/copyright
+    Open Database License (ODbL) 1.0: https://opendatacommons.org/licenses/odbl/1-0/
+    Downloaded through the Overpass API; state of the data: 2026-12-23T20:07:20Z.
+
+Borders of the six sectors
+    Agenția Națională de Cadastru și Publicitate Imobiliară (ANCPI), administrative units,
+    sector version 20260709
+    Creative Commons Attribution 4.0: https://creativecommons.org/licenses/by/4.0/
+
+Changes made: only the area of the six sectors is kept; the pieces of a street are joined, its
+line is simplified, house numbers are attached to streets and spelling is unified; coordinates are
+rounded to about one metre. The sector borders are not simplified.
+
+The file is a database derived from OpenStreetMap and is itself available under the ODbL. It is
+built by scripts/build-places-data.py; the format is described in that script and read by
+PlaceData.cs. How to rebuild it: docs/technical/places-search.md.
