@@ -4,7 +4,8 @@ namespace Civiti.Application.Requests.Issues;
 
 /// <summary>
 /// Checks a <see cref="DraftFromPhotosRequest"/>. Not DataAnnotations, because the endpoint reads its
-/// body by hand (it answers for its own size limit) and the image checks need the bytes.
+/// body by hand (it answers for its own size limit) and the image checks need the bytes. Too many
+/// photos never get this far, see <see cref="DraftPhotoList"/>.
 /// </summary>
 public static class PhotoDraftValidator
 {
@@ -14,11 +15,6 @@ public static class PhotoDraftValidator
         if (request.Photos is not { Count: > 0 } photos)
         {
             return "At least one photo is required";
-        }
-
-        if (photos.Count > PhotoDraftLimits.MaxPhotoCount)
-        {
-            return $"At most {PhotoDraftLimits.MaxPhotoCount} photos are allowed";
         }
 
         if (request.Note?.Length > PhotoDraftLimits.MaxNoteLength)

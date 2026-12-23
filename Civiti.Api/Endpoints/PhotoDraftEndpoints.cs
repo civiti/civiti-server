@@ -58,6 +58,12 @@ public static class PhotoDraftEndpoints
                 return Results.Unauthorized();
             }
 
+            // Before the body is read, so a user over the limit cannot make the server read more photos.
+            if (draftService.CheckBeforeReading(userProfile.Id) is { } final)
+            {
+                return ToResult(final);
+            }
+
             (DraftFromPhotosRequest? request, IResult? failure) = await ReadRequestAsync(httpContext);
             if (request == null)
             {
@@ -70,16 +76,7 @@ public static class PhotoDraftEndpoints
                 return Results.BadRequest(new { error });
             }
 
-            PhotoDraftResult result = await draftService.CreateDraftAsync(request, userProfile.Id, httpContext.RequestAborted);
-
-            return result.LimitReached switch
-            {
-                PhotoDraftLimit.PerMinute => TooManyRequests(
-                    "Too many photo drafts in the last minute", ErrorCodes.PhotoDraftRateLimited),
-                PhotoDraftLimit.PerDay => TooManyRequests(
-                    "The daily number of photo drafts is used up", ErrorCodes.PhotoDraftDailyLimit),
-                _ => Results.Ok(result.Draft)
-            };
+            return ToResult(await draftService.CreateDraftAsync(request, userProfile.Id, httpContext.RequestAborted));
         })
         .WithMetadata(new RequestSizeLimitAttribute(PhotoDraftLimits.MaxRequestBytes))
         .Accepts<DraftFromPhotosRequest>("application/json")
@@ -93,7 +90,7 @@ public static class PhotoDraftEndpoints
 
             The AI never blocks a report. When it is not available, too slow or gives no usable answer, the response is still 200, with null fields, usedFallback=true and a warning for the user.
 
-            429 carries a code: PHOTO_DRAFT_RATE_LIMITED (3 drafts per minute) or PHOTO_DRAFT_DAILY_LIMIT (20 per day, Romanian time).
+            429 carries a code: PHOTO_DRAFT_RATE_LIMITED (3 requests per minute) or PHOTO_DRAFT_DAILY_LIMIT (20 drafts per day, Romanian time). With either one, go on without a draft.
             """)
         .Produces<PhotoDraftResponse>()
         .Produces(400)
@@ -126,6 +123,10 @@ public static class PhotoDraftEndpoints
             return (null, Results.Json(
                 new { error = "The request is larger than 6 MB" }, statusCode: StatusCodes.Status413PayloadTooLarge));
         }
+        catch (TooManyPhotosException ex)
+        {
+            return (null, Results.BadRequest(new { error = ex.Message }));
+        }
         catch (Exception ex) when (ex is JsonException or BadHttpRequestException)
         {
             return (null, InvalidBody());
@@ -140,6 +141,15 @@ public static class PhotoDraftEndpoints
 
     private static IResult InvalidBody() =>
         Results.BadRequest(new { error = "The body must be valid JSON, with the data of each photo as plain base64" });
+
+    private static IResult ToResult(PhotoDraftResult result) => result.LimitReached switch
+    {
+        PhotoDraftLimit.PerMinute => TooManyRequests(
+            "Too many photo drafts in the last minute", ErrorCodes.PhotoDraftRateLimited),
+        PhotoDraftLimit.PerDay => TooManyRequests(
+            "The daily number of photo drafts is used up", ErrorCodes.PhotoDraftDailyLimit),
+        _ => Results.Ok(result.Draft)
+    };
 
     private static IResult TooManyRequests(string error, string code) =>
         Results.Json(new { error, code }, statusCode: StatusCodes.Status429TooManyRequests);

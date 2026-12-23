@@ -31,7 +31,8 @@ Authentication: `Authorization: Bearer <JWT>`. Content type: `application/json`.
 | `note` | Optional, at most 500 characters |
 
 The whole body can have at most 6 MB (6,291,456 bytes). Photos of about 1024 px on the long side are
-enough. The server never downloads a photo from a URL, and it ignores fields it does not know.
+enough. The server stops reading at a fifth photo, never downloads a photo from a URL, and ignores fields it
+does not know.
 
 ## Response 200
 
@@ -88,7 +89,8 @@ everywhere in `confidence`, both `privacy` flags `false` with an empty list, and
 fallback the privacy flags mean "not checked", not "nothing found".
 
 This covers a missing API key, a limit set to 0, a timeout, a refusal, a cut-off or unreadable answer, an
-error from the provider, and a daily counter that cannot be read.
+error from the provider, and a daily counter that cannot be read. Without a key, or with a limit of 0, the
+fallback comes before the body is read, so an invalid body gets it too.
 
 ## Other status codes
 
@@ -99,22 +101,28 @@ error from the provider, and a daily counter that cannot be read.
 | `403` | `ProblemDetails` with `title` `Account Deleted` | The account is deleted |
 | `413` | `{ "error": "The request is larger than 6 MB" }` | The body is over the limit |
 | `415` | empty | The content type is not JSON |
-| `429` | `{ "error": "…", "code": "PHOTO_DRAFT_RATE_LIMITED" }` | More than 3 drafts in the current minute |
+| `429` | `{ "error": "…", "code": "PHOTO_DRAFT_RATE_LIMITED" }` | More than 3 requests within a minute |
 | `429` | `{ "error": "…", "code": "PHOTO_DRAFT_DAILY_LIMIT" }` | More than 20 drafts today, in Romanian time |
 
 `error` is in English and meant for developers. Apps should decide by status and `code`.
+
+**Both `429` codes mean "go on without a draft".** The limit per minute is checked first, so a user who has
+used up the day can also get `PHOTO_DRAFT_RATE_LIMITED`. An app should not promise that waiting a minute
+helps.
 
 ## Limits
 
 Both limits are per user and can be changed with environment variables, see
 [`ai-models.md`](../../technical/ai-models.md).
 
-- **Per minute:** a fixed window in the memory of each server instance.
+- **Per minute:** a sliding window of one minute, in the memory of each server instance. It is checked
+  before the body is read, so every request of a signed-in user counts, also one that is then refused with
+  `400`, `413` or `415`.
 - **Per day:** the `PhotoDraftUsage` table, one row per user. One SQL statement checks the limit and adds
   one, so parallel requests and several instances cannot pass it.
 
 A draft is counted just before the call to the model and is not given back when the call fails, because a
-failed call can still be billed. A request that is refused with `400`, `413` or `429` is not counted
+failed call can still be billed. A request that is refused with `400`, `413`, `415` or `429` is not counted
 toward the day.
 
 When the counter itself fails, no draft is made and the user gets the fallback. The daily limit protects

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Threading.RateLimiting;
 using Civiti.Api.Endpoints;
 using Civiti.Application.Requests.Issues;
 using Civiti.Application.Responses.Auth;
@@ -8,9 +9,12 @@ using Civiti.Application.Services;
 using Civiti.Domain.Constants;
 using Civiti.Domain.Entities;
 using Civiti.Domain.Exceptions;
+using Civiti.Infrastructure.Configuration;
+using Civiti.Infrastructure.Services.Claude;
 using Civiti.Tests.Helpers;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 using Xunit;
 
@@ -44,10 +48,10 @@ public class PhotoDraftEndpointsTests
             .Callback((DraftFromPhotosRequest request, Guid _, CancellationToken _) => _received = request)
             .ReturnsAsync(result);
 
-    private Task<EndpointTestHost> StartAsync(string environment = "Production") => EndpointTestHost.StartAsync(
+    private Task<EndpointTestHost> StartAsync(string environment = "Production", IPhotoDraftService? drafts = null) => EndpointTestHost.StartAsync(
         services =>
         {
-            services.AddSingleton(_drafts.Object);
+            services.AddSingleton(drafts ?? _drafts.Object);
             services.AddSingleton(_users.Object);
         },
         app => app.MapPhotoDraftEndpoints(),
@@ -62,6 +66,23 @@ public class PhotoDraftEndpointsTests
         }
         return request;
     }
+
+    /// <summary>The real service with a fake provider, for what the endpoint and the limits do together.</summary>
+    private static ClaudePhotoDraftService RealService(FakeAnthropicHandler provider, int perMinute) =>
+        new(NullLogger<ClaudePhotoDraftService>.Instance,
+            new ClaudeConfiguration { ApiKey = "sk-test", PhotoDraftRateLimitPerMinute = perMinute },
+            new PhotoDraftRateLimiter(PartitionedRateLimiter.Create<Guid, Guid>(id =>
+                RateLimitPartition.GetSlidingWindowLimiter(id, _ => new SlidingWindowRateLimiterOptions
+                {
+                    PermitLimit = perMinute,
+                    Window = TimeSpan.FromHours(1),
+                    SegmentsPerWindow = 6
+                }))),
+            Mock.Of<IPhotoDraftUsageStore>(u => u.TryCountAsync(It.IsAny<Guid>(), It.IsAny<int>(), It.IsAny<CancellationToken>()) == Task.FromResult(true)),
+            provider.CreateClient());
+
+    private void VerifyNoDraftWasMade() =>
+        _drafts.Verify(d => d.CreateDraftAsync(It.IsAny<DraftFromPhotosRequest>(), It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
 
     private static StringContent Json(string body) => new(body, Encoding.UTF8, "application/json");
 
@@ -129,6 +150,94 @@ public class PhotoDraftEndpointsTests
     }
 
     [Fact]
+    public async Task ReachedLimitPerMinute_IsAnsweredWithoutReadingTheBody()
+    {
+        _drafts.Setup(d => d.CheckBeforeReading(ProfileId)).Returns(PhotoDraftResult.Limited(PhotoDraftLimit.PerMinute));
+        await using EndpointTestHost host = await StartAsync();
+        // The client sends this body only when the server starts to read it.
+        UnreadContent body = new();
+        HttpRequestMessage request = Post(body);
+        request.Headers.ExpectContinue = true;
+
+        using HttpResponseMessage response = await host.Client.SendAsync(request);
+
+        response.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+        body.WasRead.Should().BeFalse();
+        VerifyNoDraftWasMade();
+    }
+
+    private sealed class UnreadContent : ByteArrayContent
+    {
+        public UnreadContent() : base([]) => Headers.ContentType = new("application/json");
+
+        public bool WasRead { get; private set; }
+
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context)
+        {
+            WasRead = true;
+            return base.SerializeToStreamAsync(stream, context);
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            // HttpClient sends very small bodies even after an early answer.
+            length = PhotoDraftLimits.MaxPhotoBytes;
+            return true;
+        }
+    }
+
+    [Fact]
+    public async Task RefusedBodies_CountTowardTheMinute_AndALargePhotoStillGetsTheAnswer()
+    {
+        FakeAnthropicHandler provider = new("end_turn", "{}");
+        await using EndpointTestHost host = await StartAsync(drafts: RealService(provider, perMinute: 3));
+        List<HttpStatusCode> refused = [];
+        foreach (var body in new[] { "{}", "not json", """{"photos":[{},{},{},{},{}]}""" })
+        {
+            using HttpResponseMessage response = await host.Client.SendAsync(Post(Json(body)));
+            refused.Add(response.StatusCode);
+        }
+
+        // Several MB that the server never reads must not turn into a broken connection.
+        var photo = Convert.ToBase64String(TestPhotos.Jpeg(PhotoDraftLimits.MaxPhotoBytes).Data!);
+        var photos = string.Join(',', Enumerable.Repeat($$"""{"mediaType":"image/jpeg","data":"{{photo}}"}""", 4));
+        using HttpResponseMessage fourth = await host.Client.SendAsync(Post(Json($$"""{"photos":[{{photos}}]}""")));
+
+        refused.Should().AllBeEquivalentTo(HttpStatusCode.BadRequest);
+        fourth.StatusCode.Should().Be(HttpStatusCode.TooManyRequests);
+        (await fourth.Content.ReadAsStringAsync()).Should().Contain(ErrorCodes.PhotoDraftRateLimited);
+        provider.RequestBodies.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task ADraft_UsesOneRequestOfTheMinute()
+    {
+        FakeAnthropicHandler provider = new("end_turn", """{"isCivicIssue":true}""");
+        await using EndpointTestHost host = await StartAsync(drafts: RealService(provider, perMinute: 2));
+        List<HttpStatusCode> statuses = [];
+        for (var i = 0; i < 3; i++)
+        {
+            using HttpResponseMessage response = await host.Client.SendAsync(Post(Json(OnePhoto)));
+            statuses.Add(response.StatusCode);
+        }
+
+        statuses.Should().Equal(HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.TooManyRequests);
+    }
+
+    [Theory]
+    [InlineData(OnePhoto)]
+    [InlineData("not json")]
+    public async Task SwitchedOff_Is200WithTheFallback_WhateverTheBody(string body)
+    {
+        await using EndpointTestHost host = await StartAsync(drafts: RealService(new FakeAnthropicHandler("end_turn", "{}"), perMinute: 0));
+
+        using HttpResponseMessage response = await host.Client.SendAsync(Post(Json(body)));
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        (await response.Content.ReadAsStringAsync()).Should().Contain("\"usedFallback\":true");
+    }
+
+    [Fact]
     public async Task Request_ReachesTheServiceDecoded()
     {
         await SendAsync("""{"photos":[{"mediaType":"image/jpeg","data":"/9j/4A=="}],"note":"Groapă","address":"Strada X"}""");
@@ -142,6 +251,9 @@ public class PhotoDraftEndpointsTests
     [InlineData("""{"photos":[]}""", """{"error":"At least one photo is required"}""")]
     [InlineData("""{}""", """{"error":"At least one photo is required"}""")]
     [InlineData("""{"photos":[null]}""", """{"error":"Photo 1 is empty"}""")]
+    [InlineData("""{"photos":[{},{},{},{},{}]}""", """{"error":"At most 4 photos are allowed"}""")]
+    // Not valid JSON after the fifth photo, so this is only answered well when reading stops there.
+    [InlineData("""{"photos":[{},{},{},{},{} and the rest""", """{"error":"At most 4 photos are allowed"}""")]
     [InlineData("""{"photos":[{"mediaType":"image/png","data":"/9j/4A=="}]}""", """{"error":"Photo 1 does not contain the image type it declares"}""")]
     [InlineData("""{"photos":[{"mediaType":"image/jpeg","data":"data:image/jpeg;base64,/9j/4A=="}]}""", """{"error":"The body must be valid JSON, with the data of each photo as plain base64"}""")]
     [InlineData("""{"photos":[{"url":"https://example.com/a.jpg"}]}""", """{"error":"Photo 1 is empty"}""")]
@@ -151,7 +263,7 @@ public class PhotoDraftEndpointsTests
     {
         (await SendAsync(body)).Should().Be((HttpStatusCode.BadRequest, expected));
 
-        _drafts.VerifyNoOtherCalls();
+        VerifyNoDraftWasMade();
     }
 
     [Fact]
@@ -164,6 +276,7 @@ public class PhotoDraftEndpointsTests
 
         form.StatusCode.Should().Be(HttpStatusCode.UnsupportedMediaType);
         untyped.StatusCode.Should().Be(HttpStatusCode.UnsupportedMediaType);
+        VerifyNoDraftWasMade();
     }
 
     // Development is included because bad requests are thrown there and would end up as a 500.
@@ -189,7 +302,7 @@ public class PhotoDraftEndpointsTests
 
         response.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
         (await response.Content.ReadAsStringAsync()).Should().Be("""{"error":"The request is larger than 6 MB"}""");
-        _drafts.VerifyNoOtherCalls();
+        VerifyNoDraftWasMade();
     }
 
     [Fact]
@@ -211,7 +324,7 @@ public class PhotoDraftEndpointsTests
     {
         (await SendAsync(OnePhoto, user)).Status.Should().Be(HttpStatusCode.Unauthorized);
 
-        _drafts.VerifyNoOtherCalls();
+        VerifyNoDraftWasMade();
     }
 
     [Fact]
@@ -221,6 +334,6 @@ public class PhotoDraftEndpointsTests
 
         status.Should().Be(HttpStatusCode.Forbidden);
         body.Should().Contain("\"title\":\"Account Deleted\"").And.Contain("\"status\":403");
-        _drafts.VerifyNoOtherCalls();
+        VerifyNoDraftWasMade();
     }
 }

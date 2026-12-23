@@ -9,7 +9,7 @@ namespace Civiti.Tests.Validators;
 public class PhotoDraftValidatorTests
 {
     private static string? ErrorFor(params DraftPhoto?[] photos) =>
-        PhotoDraftValidator.FindError(new DraftFromPhotosRequest { Photos = photos.ToList()! });
+        PhotoDraftValidator.FindError(new DraftFromPhotosRequest { Photos = [.. photos.Select(p => p!)] });
 
     [Theory]
     [InlineData(1)]
@@ -18,11 +18,18 @@ public class PhotoDraftValidatorTests
         PhotoDraftValidator.FindError(TestPhotos.Request(count)).Should().BeNull();
 
     [Fact]
-    public void FindError_RefusesNoPhotosAndTooMany()
+    public void FindError_RefusesNoPhotos()
     {
         PhotoDraftValidator.FindError(new DraftFromPhotosRequest()).Should().Be("At least one photo is required");
         PhotoDraftValidator.FindError(new DraftFromPhotosRequest { Photos = [] }).Should().Be("At least one photo is required");
-        PhotoDraftValidator.FindError(TestPhotos.Request(5)).Should().Be("At most 4 photos are allowed");
+    }
+
+    [Fact]
+    public void DraftPhotoList_RefusesAFifthPhoto()
+    {
+        Action fifth = () => TestPhotos.Request(5);
+
+        fifth.Should().Throw<TooManyPhotosException>().WithMessage("At most 4 photos are allowed");
     }
 
     [Fact]

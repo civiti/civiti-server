@@ -20,7 +20,7 @@ public static class TestPhotos
 
     public static DraftFromPhotosRequest Request(int photoCount = 1, string? note = null) => new()
     {
-        Photos = Enumerable.Range(0, photoCount).Select(_ => Jpeg()).ToList(),
+        Photos = [.. Enumerable.Range(0, photoCount).Select(_ => Jpeg())],
         Note = note
     };
 }

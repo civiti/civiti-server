@@ -29,9 +29,9 @@ public sealed class ClaudePhotoDraftService(
     private const string NoDraftWarning = "Nu am putut completa automat sesizarea. Scrie tu câteva cuvinte.";
 
     /// <inheritdoc />
-    public async Task<PhotoDraftResult> CreateDraftAsync(
-        DraftFromPhotosRequest request, Guid userProfileId, CancellationToken cancellationToken = default)
+    public PhotoDraftResult? CheckBeforeReading(Guid userProfileId)
     {
+        // First, because the limiter cannot be built with a limit of 0.
         if (!configuration.ArePhotoDraftsEnabled)
         {
             logger.LogWarning("Photo drafts are not configured or are switched off");
@@ -44,6 +44,13 @@ public sealed class ClaudePhotoDraftService(
             return PhotoDraftResult.Limited(PhotoDraftLimit.PerMinute);
         }
 
+        return null;
+    }
+
+    /// <inheritdoc />
+    public async Task<PhotoDraftResult> CreateDraftAsync(
+        DraftFromPhotosRequest request, Guid userProfileId, CancellationToken cancellationToken = default)
+    {
         var startedAt = Stopwatch.GetTimestamp();
         try
         {

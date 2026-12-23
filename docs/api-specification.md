@@ -1250,8 +1250,8 @@ All error responses follow this structure:
 - `VALIDATION_ERROR`: Request validation failed
 - `PERMISSION_DENIED`: Insufficient permissions
 - `RATE_LIMIT_EXCEEDED`: Too many requests
-- `PHOTO_DRAFT_RATE_LIMITED`: Too many drafts from photos in the current minute
-- `PHOTO_DRAFT_DAILY_LIMIT`: The daily number of drafts from photos is used up
+- `PHOTO_DRAFT_RATE_LIMITED`: Too many draft requests from photos within a minute; go on without a draft
+- `PHOTO_DRAFT_DAILY_LIMIT`: The daily number of drafts from photos is used up; go on without a draft
 - `EMAIL_ALREADY_TRACKED`: Email already tracked for this issue
 - `PROFILE_ALREADY_EXISTS`: User profile already exists
 
@@ -1267,7 +1267,7 @@ All error responses follow this structure:
 - Authenticated endpoints: 1000 requests/hour per user  
 - Admin endpoints: 10000 requests/hour per admin
 - Email tracking: 10 requests/hour per user per issue
-- Drafts from photos: 3 per minute and 20 per day per user
+- Drafts from photos: 3 requests per minute and 20 drafts per day per user
 
 ### Input Validation
 - All inputs validated and sanitized

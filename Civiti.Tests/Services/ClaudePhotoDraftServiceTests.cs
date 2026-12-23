@@ -166,22 +166,14 @@ public class ClaudePhotoDraftServiceTests
     // ── Fallbacks ──
 
     [Fact]
-    public async Task CreateDraftAsync_WhenNotConfigured_FallsBackWithoutCountingOrCalling()
-    {
-        var handler = Answering();
-
-        ShouldBeFallback(await CreateService(handler, new ClaudeConfiguration()).CreateDraftAsync(TestPhotos.Request(), UserId));
-
-        handler.RequestBodies.Should().BeEmpty();
-        VerifyCounted(Times.Never());
-    }
+    public void CheckBeforeReading_WhenNotConfigured_FallsBack() =>
+        ShouldBeFallback(CreateService(Answering(), new ClaudeConfiguration()).CheckBeforeReading(UserId)!);
 
     [Theory]
     [InlineData(0, 20)]
     [InlineData(3, 0)]
-    public async Task CreateDraftAsync_WhenALimitIsZero_IsSwitchedOff(int perMinute, int perDay)
+    public void CheckBeforeReading_WhenALimitIsZero_IsSwitchedOff(int perMinute, int perDay)
     {
-        var handler = Answering();
         ClaudeConfiguration configuration = new()
         {
             ApiKey = "sk-test",
@@ -189,9 +181,10 @@ public class ClaudePhotoDraftServiceTests
             PhotoDraftDailyLimit = perDay
         };
 
-        ShouldBeFallback(await CreateService(handler, configuration).CreateDraftAsync(TestPhotos.Request(), UserId));
+        // As built from the same settings: a limiter with no permits throws when it is asked.
+        ClaudePhotoDraftService service = CreateService(Answering(), configuration, perMinute);
 
-        handler.RequestBodies.Should().BeEmpty();
+        ShouldBeFallback(service.CheckBeforeReading(UserId)!);
     }
 
     [Theory]
@@ -271,20 +264,15 @@ public class ClaudePhotoDraftServiceTests
     // ── Limits ──
 
     [Fact]
-    public async Task CreateDraftAsync_OverThePerMinuteLimit_StopsBeforeCounting()
+    public void CheckBeforeReading_StopsAUserOverTheLimitPerMinute()
     {
-        var handler = Answering();
-        ClaudePhotoDraftService service = CreateService(handler, perMinute: 2);
+        ClaudePhotoDraftService service = CreateService(Answering(), perMinute: 2);
 
-        await service.CreateDraftAsync(TestPhotos.Request(), UserId);
-        await service.CreateDraftAsync(TestPhotos.Request(), UserId);
-        PhotoDraftResult third = await service.CreateDraftAsync(TestPhotos.Request(), UserId);
-        PhotoDraftResult otherUser = await service.CreateDraftAsync(TestPhotos.Request(), Guid.NewGuid());
-
-        third.Should().Be(new PhotoDraftResult(null, PhotoDraftLimit.PerMinute));
-        otherUser.Draft!.UsedFallback.Should().BeFalse();
-        handler.RequestBodies.Should().HaveCount(3);
-        VerifyCounted(Times.Exactly(3));
+        service.CheckBeforeReading(UserId).Should().BeNull();
+        service.CheckBeforeReading(UserId).Should().BeNull();
+        service.CheckBeforeReading(UserId).Should().Be(new PhotoDraftResult(null, PhotoDraftLimit.PerMinute));
+        service.CheckBeforeReading(Guid.NewGuid()).Should().BeNull();
+        VerifyCounted(Times.Never());
     }
 
     [Fact]

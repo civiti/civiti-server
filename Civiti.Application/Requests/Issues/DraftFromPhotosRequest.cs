@@ -9,7 +9,7 @@ public class DraftFromPhotosRequest
     /// <summary>
     /// 1 to 4 photos, in the order the user sees them. Small copies are enough, about 1024 px on the long side.
     /// </summary>
-    public List<DraftPhoto>? Photos { get; set; }
+    public DraftPhotoList? Photos { get; set; }
 
     /// <summary>
     /// Optional short note from the user about the problem (at most 500 characters)
