@@ -77,7 +77,7 @@ public static class IssueResponseMapper
                 IsPredefined = ia.AuthorityId.HasValue
             })
             .ToList(),
-        User = issue.User is not null
+        User = issue.User is { IsDeleted: false }
             ? new UserBasicResponse
             {
                 // The Supabase auth id (JWT sub), not the internal PK: it is the identifier the
@@ -89,11 +89,10 @@ public static class IssueResponseMapper
             }
             : new UserBasicResponse
             {
-                // No loaded creator: either the profile row is gone (hard delete) or, far more
-                // commonly, it was soft-deleted and the global !IsDeleted query filter nulled the
-                // Include. Either way no Supabase id survives, so emit the all-zeros sentinel — it
-                // stays a valid UUID for clients that parse the field, matches no caller, and does
-                // not leak the internal FK the way the old mapping did.
+                // The creator deleted their account, or was not loaded. A soft-deleted row still
+                // carries the Supabase id, so emit the all-zeros sentinel instead — it stays a valid
+                // UUID for clients that parse the field, matches no caller, and leaks neither the
+                // Supabase id nor the internal FK.
                 Id = Guid.Empty.ToString(),
                 Name = "Deleted User",
                 PhotoUrl = null

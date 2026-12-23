@@ -2,6 +2,7 @@ using Civiti.Api.Infrastructure.Constants;
 using Civiti.Domain.Constants;
 using Civiti.Domain.Exceptions;
 using Civiti.Api.Infrastructure.Extensions;
+using Civiti.Api.Infrastructure.Filters;
 using Civiti.Application.Requests.Reports;
 using Civiti.Application.Responses.Reports;
 using Civiti.Application.Services;
@@ -64,6 +65,7 @@ public static class ReportEndpoints
                     title: "Account Deleted");
             }
         })
+        .AddEndpointFilter<EnsureUserProfileFilter>()
         .WithName("ReportIssue")
         .WithSummary("Report an issue")
         .WithDescription("Reports an issue for moderation. Each user can only report a given issue once. Rate limited to 5 reports per hour.")
@@ -127,6 +129,7 @@ public static class ReportEndpoints
                     title: "Account Deleted");
             }
         })
+        .AddEndpointFilter<EnsureUserProfileFilter>()
         .WithName("ReportComment")
         .WithSummary("Report a comment")
         .WithDescription("Reports a comment for moderation. Each user can only report a given comment once. Rate limited to 5 reports per hour.")

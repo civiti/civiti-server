@@ -6,6 +6,8 @@ Block a user. Blocked users' content is hidden from the authenticated user acros
 
 **Auth:** Required
 
+`{userId}` is either the `user.id` shown on issues and comments (the Supabase ID) or the `userId` from `GET /api/user/blocked` (the internal ID). `blockedUserId` in the response is always the internal ID.
+
 ### Responses
 
 | Status | Description |
@@ -21,7 +23,7 @@ Block a user. Blocked users' content is hidden from the authenticated user acros
 
 ## DELETE /api/user/blocked/{userId}
 
-Unblock a user.
+Unblock a user. `{userId}` accepts the same two IDs as blocking.
 
 **Auth:** Required
 

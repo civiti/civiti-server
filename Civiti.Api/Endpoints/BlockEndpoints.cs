@@ -2,6 +2,7 @@ using Civiti.Api.Infrastructure.Constants;
 using Civiti.Domain.Constants;
 using Civiti.Domain.Exceptions;
 using Civiti.Api.Infrastructure.Extensions;
+using Civiti.Api.Infrastructure.Filters;
 using Civiti.Application.Responses.User;
 using Civiti.Application.Services;
 
@@ -52,9 +53,10 @@ public static class BlockEndpoints
                     title: "Account Deleted");
             }
         })
+        .AddEndpointFilter<EnsureUserProfileFilter>()
         .WithName("BlockUser")
         .WithSummary("Block a user")
-        .WithDescription("Blocks a user. The blocked user's content will be hidden from the authenticated user.")
+        .WithDescription("Blocks a user. The blocked user's content will be hidden from the authenticated user. userId can be the user.id shown on issues and comments, or the userId from the blocked users list.")
         .Produces<BlockUserResponse>(StatusCodes.Status201Created)
         .Produces(StatusCodes.Status400BadRequest)
         .Produces(StatusCodes.Status401Unauthorized)
@@ -99,7 +101,7 @@ public static class BlockEndpoints
         })
         .WithName("UnblockUser")
         .WithSummary("Unblock a user")
-        .WithDescription("Removes a user from the authenticated user's block list.")
+        .WithDescription("Removes a user from the authenticated user's block list. Accepts the same ids as blocking.")
         .Produces(StatusCodes.Status204NoContent)
         .Produces(StatusCodes.Status401Unauthorized)
         .Produces(StatusCodes.Status403Forbidden)

@@ -2,6 +2,7 @@ using Civiti.Api.Infrastructure.Constants;
 using Civiti.Domain.Constants;
 using Civiti.Domain.Exceptions;
 using Civiti.Api.Infrastructure.Extensions;
+using Civiti.Api.Infrastructure.Filters;
 using Civiti.Application.Requests.Comments;
 using Civiti.Application.Responses.Auth;
 using Civiti.Application.Responses.Comments;
@@ -111,6 +112,7 @@ public static class CommentEndpoints
             }
         })
         .RequireAuthorization()
+        .AddEndpointFilter<EnsureUserProfileFilter>()
         .WithName("CreateComment")
         .WithSummary("Create a comment on an issue")
         .WithDescription("Creates a new comment on an active issue. Awards points to the user.")
@@ -260,6 +262,7 @@ public static class CommentEndpoints
             return Results.Ok(new CommentVoteResponse { Message = "Vote recorded" });
         })
         .RequireAuthorization()
+        .AddEndpointFilter<EnsureUserProfileFilter>()
         .WithName("VoteCommentHelpful")
         .WithSummary("Vote a comment as helpful")
         .WithDescription("Marks a comment as helpful. Awards points to the comment author.")

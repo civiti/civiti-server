@@ -29,7 +29,10 @@ public class AdminService(
     {
         try
         {
+            // IgnoreQueryFilters for the same reason as in GetIssueDetailsForAdminAsync: with the
+            // UserProfile filter on, issues of deleted authors are counted but never listed.
             IQueryable<Issue> query = context.Issues
+                .IgnoreQueryFilters()
                 .Include(i => i.User)
                 .Include(i => i.Photos)
                 .Where(i => i.Status == IssueStatus.Submitted || i.Status == IssueStatus.UnderReview)
@@ -279,9 +282,9 @@ public class AdminService(
 
             // Photos and authorities are loaded because approval also records what was approved
             // (see IssueSnapshotStore) — the snapshot has to cover the whole reviewed content,
-            // not just the scalar fields.
+            // not just the scalar fields. The author is not: a deleted author's issue can still
+            // be approved, and including them would make the query filter hide the issue.
             Issue? issue = await context.Issues
-                .Include(i => i.User)
                 .Include(i => i.Photos)
                 .Include(i => i.IssueAuthorities)
                     .ThenInclude(ia => ia.Authority)

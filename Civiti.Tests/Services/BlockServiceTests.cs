@@ -1,3 +1,5 @@
+using Civiti.Application.Requests.Comments;
+using Civiti.Application.Services;
 using Civiti.Domain.Constants;
 using Civiti.Domain.Exceptions;
 using Civiti.Infrastructure.Services;
@@ -49,6 +51,103 @@ public class BlockServiceTests : IDisposable
         var blocked = await verifyCtx.BlockedUsers
             .FirstOrDefaultAsync(b => b.UserId == user.Id && b.BlockedUserId == target.Id);
         blocked.Should().NotBeNull();
+    }
+
+    [Fact]
+    public async Task BlockUser_Should_Hide_Content_When_Given_The_Id_Shown_On_Comments()
+    {
+        var user = TestDataBuilder.CreateUser();
+        var target = TestDataBuilder.CreateUser(supabaseUserId: Guid.NewGuid().ToString());
+        var issue = TestDataBuilder.CreateIssue(userId: user.Id);
+
+        using (var ctx = _dbFactory.CreateContext())
+        {
+            ctx.UserProfiles.AddRange(user, target);
+            ctx.Issues.Add(issue);
+            ctx.Comments.Add(TestDataBuilder.CreateComment(issueId: issue.Id, userId: target.Id));
+            await ctx.SaveChangesAsync();
+        }
+
+        var comments = new CommentService(
+            Mock.Of<ILogger<CommentService>>(), _dbFactory.CreateContext(),
+            Mock.Of<IGamificationService>(), Mock.Of<IActivityService>(),
+            Mock.Of<IContentModerationService>(), Mock.Of<INotificationService>());
+        var request = new GetCommentsRequest { Page = 1, PageSize = 10 };
+
+        var before = await comments.GetIssueCommentsAsync(issue.Id, request, user.Id);
+        var shownUserId = Guid.Parse(before!.Items.Single().User.Id);
+
+        var (success, data, _) = await CreateService().BlockUserAsync(shownUserId, user.SupabaseUserId);
+
+        success.Should().BeTrue();
+        data!.BlockedUserId.Should().Be(target.Id);
+        var after = await comments.GetIssueCommentsAsync(issue.Id, request, user.Id);
+        after!.Items.Should().BeEmpty();
+        after.TotalItems.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task BlockUser_Should_Fail_For_Self_Block_By_Supabase_Id()
+    {
+        var user = TestDataBuilder.CreateUser(supabaseUserId: Guid.NewGuid().ToString());
+
+        using (var ctx = _dbFactory.CreateContext())
+        {
+            ctx.UserProfiles.Add(user);
+            await ctx.SaveChangesAsync();
+        }
+
+        var (success, _, error) = await CreateService()
+            .BlockUserAsync(Guid.Parse(user.SupabaseUserId), user.SupabaseUserId);
+
+        success.Should().BeFalse();
+        error.Should().Be(DomainErrors.CannotBlockSelf);
+    }
+
+    [Fact]
+    public async Task BlockUser_Should_Return_Conflict_When_Blocked_Under_The_Other_Id()
+    {
+        var user = TestDataBuilder.CreateUser();
+        var target = TestDataBuilder.CreateUser(supabaseUserId: Guid.NewGuid().ToString());
+
+        using (var ctx = _dbFactory.CreateContext())
+        {
+            ctx.UserProfiles.AddRange(user, target);
+            ctx.BlockedUsers.Add(TestDataBuilder.CreateBlockedUser(userId: user.Id, blockedUserId: target.Id));
+            await ctx.SaveChangesAsync();
+        }
+
+        var (success, _, error) = await CreateService()
+            .BlockUserAsync(Guid.Parse(target.SupabaseUserId), user.SupabaseUserId);
+
+        success.Should().BeFalse();
+        error.Should().Be(DomainErrors.AlreadyBlocked);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task UnblockUser_Should_Accept_Either_Id_Also_For_Deleted_Accounts(bool useSupabaseId, bool targetDeleted)
+    {
+        var user = TestDataBuilder.CreateUser();
+        var target = TestDataBuilder.CreateUser(supabaseUserId: Guid.NewGuid().ToString());
+        target.IsDeleted = targetDeleted;
+
+        using (var ctx = _dbFactory.CreateContext())
+        {
+            ctx.UserProfiles.AddRange(user, target);
+            ctx.BlockedUsers.Add(TestDataBuilder.CreateBlockedUser(userId: user.Id, blockedUserId: target.Id));
+            await ctx.SaveChangesAsync();
+        }
+
+        var (success, _) = await CreateService().UnblockUserAsync(
+            useSupabaseId ? Guid.Parse(target.SupabaseUserId) : target.Id, user.SupabaseUserId);
+
+        success.Should().BeTrue();
+        using var verifyCtx = _dbFactory.CreateContext();
+        (await verifyCtx.BlockedUsers.AnyAsync()).Should().BeFalse();
     }
 
     [Fact]

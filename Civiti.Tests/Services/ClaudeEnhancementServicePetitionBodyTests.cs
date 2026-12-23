@@ -122,7 +122,7 @@ public class ClaudeEnhancementServicePetitionBodyTests
         body.Should().Contain("Repararea urgentă a carosabilului.");
 
         // Documentation link + photos annotation.
-        body.Should().Contain("https://civiti.ro/issues/11111111-1111-1111-1111-111111111111");
+        body.Should().Contain("https://civiti.ro/issue/11111111-1111-1111-1111-111111111111");
         body.Should().Contain("anexez 2 fotografii care documentează problema semnalată.");
     }
 

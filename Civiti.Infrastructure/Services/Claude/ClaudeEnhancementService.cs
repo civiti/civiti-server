@@ -369,7 +369,7 @@ public class ClaudeEnhancementService(
             $"Problemă: {request.Title}",
             $"Locație: {location}");
 
-        var documentationBlock = $"{photosLine}Documentație completă: https://civiti.ro/issues/{request.IssueId}";
+        var documentationBlock = $"{photosLine}Documentație completă: https://civiti.ro/issue/{request.IssueId}";
 
         var signoff = string.Join('\n',
             "Cu stimă,",

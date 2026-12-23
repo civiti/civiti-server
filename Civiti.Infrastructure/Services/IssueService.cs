@@ -124,7 +124,7 @@ public class IssueService(
                 "emails" => request.SortDescending ?
                     query.OrderByDescending(i => i.EmailsSent) :
                     query.OrderBy(i => i.EmailsSent),
-                "votes" => request.SortDescending ?
+                "votes" or "communityvotes" => request.SortDescending ?
                     query.OrderByDescending(i => i.CommunityVotes) :
                     query.OrderBy(i => i.CommunityVotes),
                 "urgency" => request.SortDescending ?
@@ -234,7 +234,11 @@ public class IssueService(
             // collection Includes in one query return their cartesian product, so a resolved
             // issue at the field limits (8 photos, 3 resolution photos, 5 authorities) would
             // fetch 120 rows each repeating the full issue text instead of 40.
+            // IgnoreQueryFilters lifts the !IsDeleted filter on UserProfile, the only query filter in
+            // the model. User is a required navigation, so with the filter on, an issue whose author
+            // deleted their account is dropped from the result instead of losing just its author.
             IQueryable<Issue> issueQuery = context.Issues
+                .IgnoreQueryFilters()
                 .Include(i => i.Photos)
                 .Include(i => i.ResolutionPhotos)
                 .Include(i => i.User)

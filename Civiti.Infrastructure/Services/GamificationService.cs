@@ -766,8 +766,8 @@ public class GamificationService(
             {
                 DateTime startDate = period switch
                 {
-                    "week" => DateTime.UtcNow.AddDays(-7),
-                    "month" => DateTime.UtcNow.AddMonths(-1),
+                    "week" or "weekly" => DateTime.UtcNow.AddDays(-7),
+                    "month" or "monthly" => DateTime.UtcNow.AddMonths(-1),
                     "year" => DateTime.UtcNow.AddYears(-1),
                     _ => DateTime.MinValue
                 };

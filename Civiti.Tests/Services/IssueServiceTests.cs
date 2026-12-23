@@ -127,8 +127,10 @@ public class IssueServiceTests : IDisposable
         result.Items.Should().HaveCount(2);
     }
 
-    [Fact]
-    public async Task GetAllIssues_Should_Sort_By_Votes_Descending()
+    [Theory]
+    [InlineData("votes")]
+    [InlineData("communityVotes")] // sent by version 1.0.1 of the mobile app
+    public async Task GetAllIssues_Should_Sort_By_Votes_Descending(string sortBy)
     {
         var user = TestDataBuilder.CreateUser();
         using (var ctx = _dbFactory.CreateContext())
@@ -146,7 +148,7 @@ public class IssueServiceTests : IDisposable
         var result = await svc.GetAllIssuesAsync(new GetIssuesRequest
         {
             Page = 1, PageSize = 10,
-            SortBy = "votes", SortDescending = true
+            SortBy = sortBy, SortDescending = true
         });
 
         result.Items[0].CommunityVotes.Should().Be(50);
@@ -305,13 +307,51 @@ public class IssueServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task GetIssueById_Should_Show_Issue_Of_Deleted_Author_Without_Their_Id()
+    {
+        var author = TestDataBuilder.CreateUser(displayName: "Deleted User");
+        author.IsDeleted = true;
+        var issue = TestDataBuilder.CreateIssue(userId: author.Id);
+        using (var ctx = _dbFactory.CreateContext())
+        {
+            ctx.UserProfiles.Add(author);
+            ctx.Issues.Add(issue);
+            await ctx.SaveChangesAsync();
+        }
+
+        var result = await CreateService().GetIssueByIdAsync(issue.Id);
+
+        result.Should().NotBeNull();
+        result!.User.Name.Should().Be("Deleted User");
+        result.User.Id.Should().Be(Guid.Empty.ToString());
+    }
+
+    [Theory]
+    [InlineData(IssueStatus.Submitted)]
+    [InlineData(IssueStatus.Rejected)]
+    [InlineData(IssueStatus.Cancelled)]
+    public async Task GetIssueById_Should_Not_Show_Non_Public_Issue_Of_Deleted_Author(IssueStatus status)
+    {
+        var author = TestDataBuilder.CreateUser();
+        author.IsDeleted = true;
+        var issue = TestDataBuilder.CreateIssue(userId: author.Id, status: status);
+        using (var ctx = _dbFactory.CreateContext())
+        {
+            ctx.UserProfiles.Add(author);
+            ctx.Issues.Add(issue);
+            await ctx.SaveChangesAsync();
+        }
+
+        (await CreateService().GetIssueByIdAsync(issue.Id, Guid.NewGuid())).Should().BeNull();
+    }
+
+    [Fact]
     public void ToDetailResponse_Should_Emit_Sentinel_UserId_When_Author_Not_Loaded()
     {
         // Deleted-author fallback: when issue.User is null the mapper must emit the all-zeros
         // sentinel as user.id — UUID-shaped, matching no caller — never a parse-breaking empty
-        // string and never the internal FK. Exercised on the mapper directly because a required-User
-        // Include filters a soft-deleted author's issue out of the detail query (and a hard delete
-        // cascades it away), so this branch is not reachable through GetIssueByIdAsync.
+        // string and never the internal FK. GetIssueByIdAsync always loads the author, so the
+        // not-loaded case is exercised on the mapper directly.
         var issue = new Issue
         {
             Id = Guid.NewGuid(),

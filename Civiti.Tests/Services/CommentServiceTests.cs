@@ -54,6 +54,37 @@ public class CommentServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Comments_Of_Deleted_Author_Should_Stay_Visible_Without_Their_Id()
+    {
+        var reader = TestDataBuilder.CreateUser();
+        var author = TestDataBuilder.CreateUser(displayName: "Deleted User", level: 4);
+        author.IsDeleted = true;
+        var issue = TestDataBuilder.CreateIssue(userId: reader.Id);
+        var comment = TestDataBuilder.CreateComment(issueId: issue.Id, userId: author.Id, content: "Still here");
+        using (var ctx = _dbFactory.CreateContext())
+        {
+            ctx.UserProfiles.AddRange(reader, author);
+            ctx.Issues.Add(issue);
+            ctx.Comments.AddRange(comment, TestDataBuilder.CreateComment(issueId: issue.Id, userId: reader.Id));
+            await ctx.SaveChangesAsync();
+        }
+
+        var svc = CreateService();
+        var page = await svc.GetIssueCommentsAsync(issue.Id, new GetCommentsRequest { Page = 1, PageSize = 10 }, reader.Id);
+        var single = await svc.GetCommentByIdAsync(comment.Id, reader.Id);
+
+        page!.TotalItems.Should().Be(2);
+        page.Items.Should().HaveCount(2);
+        foreach (var shown in new[] { page.Items.Single(c => c.Id == comment.Id), single! })
+        {
+            shown.Content.Should().Be("Still here");
+            shown.User.DisplayName.Should().Be("Deleted User");
+            shown.User.Id.Should().Be(Guid.Empty.ToString());
+            shown.User.Level.Should().Be(0);
+        }
+    }
+
+    [Fact]
     public async Task GetIssueComments_Should_Exclude_Deleted()
     {
         var user = TestDataBuilder.CreateUser();
@@ -78,8 +109,10 @@ public class CommentServiceTests : IDisposable
         result!.Items.Should().HaveCount(2);
     }
 
-    [Fact]
-    public async Task GetIssueComments_Should_Sort_By_Helpful()
+    [Theory]
+    [InlineData("helpful")]
+    [InlineData("helpfulCount")] // sent by version 1.0.1 of the mobile app
+    public async Task GetIssueComments_Should_Sort_By_Helpful(string sortBy)
     {
         var user = TestDataBuilder.CreateUser();
         var issue = TestDataBuilder.CreateIssue(userId: user.Id);
@@ -98,7 +131,7 @@ public class CommentServiceTests : IDisposable
 
         var svc = CreateService();
         var result = await svc.GetIssueCommentsAsync(issue.Id,
-            new GetCommentsRequest { Page = 1, PageSize = 10, SortBy = "helpful", SortDescending = true }, null);
+            new GetCommentsRequest { Page = 1, PageSize = 10, SortBy = sortBy, SortDescending = true }, null);
 
         result!.Items[0].HelpfulCount.Should().Be(10);
     }

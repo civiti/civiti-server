@@ -583,8 +583,8 @@ public class UserService(
             {
                 DateTime startDate = period switch
                 {
-                    "week" => DateTime.UtcNow.AddDays(-7),
-                    "month" => DateTime.UtcNow.AddMonths(-1),
+                    "week" or "weekly" => DateTime.UtcNow.AddDays(-7),
+                    "month" or "monthly" => DateTime.UtcNow.AddMonths(-1),
                     "year" => DateTime.UtcNow.AddYears(-1),
                     _ => DateTime.MinValue
                 };
@@ -738,6 +738,12 @@ public class UserService(
                 await context.PushTokens
                     .Where(pt => pt.UserId == user.Id)
                     .ExecuteDeleteAsync(cancellationToken);
+
+                // The public activity feed keeps its own copy of the name.
+                await context.Activities
+                    .Where(a => a.ActorUserId == user.Id)
+                    .ExecuteUpdateAsync(
+                        s => s.SetProperty(a => a.ActorDisplayName, user.DisplayName), cancellationToken);
 
                 // Clean up reports submitted by this user and recalculate target counters.
                 // Required because Reports.ReporterId FK uses Restrict to prevent orphaned counts.

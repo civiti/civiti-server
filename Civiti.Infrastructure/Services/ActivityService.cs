@@ -57,7 +57,6 @@ public class ActivityService(
         try
         {
             Issue? issue = await context.Issues
-                .Include(i => i.User)
                 .FirstOrDefaultAsync(i => i.Id == issueId);
 
             if (issue == null)
@@ -264,9 +263,24 @@ public class ActivityService(
             .Take(pageSize)
             .ToListAsync();
 
+        // The name is a copy taken when the activity was recorded. Deleting an account cleans the
+        // copies that exist, but one recorded at the same moment, or before that cleanup was
+        // added, still holds the real name. Read after the activities, so that a deletion in
+        // between is seen too.
+        List<Guid> actorIds = activities
+            .Where(a => a.ActorUserId.HasValue)
+            .Select(a => a.ActorUserId!.Value)
+            .Distinct()
+            .ToList();
+        HashSet<Guid> deletedActorIds = await context.UserProfiles
+            .IgnoreQueryFilters()
+            .Where(u => u.IsDeleted && actorIds.Contains(u.Id))
+            .Select(u => u.Id)
+            .ToHashSetAsync();
+
         return new PagedResult<ActivityResponse>
         {
-            Items = activities.Select(MapToResponse).ToList(),
+            Items = activities.Select(a => MapToResponse(a, deletedActorIds)).ToList(),
             TotalItems = totalCount,
             Page = page,
             PageSize = pageSize,
@@ -287,7 +301,7 @@ public class ActivityService(
         return title[..MaxIssueTitleLength];
     }
 
-    private static ActivityResponse MapToResponse(Activity activity)
+    private static ActivityResponse MapToResponse(Activity activity, HashSet<Guid> deletedActorIds)
     {
         return new ActivityResponse
         {
@@ -297,7 +311,9 @@ public class ActivityService(
             IssueTitle = activity.IssueTitle,
             Message = GenerateMessage(activity),
             AggregatedCount = activity.AggregatedCount,
-            ActorDisplayName = activity.ActorDisplayName,
+            ActorDisplayName = activity.ActorUserId is { } actorId && deletedActorIds.Contains(actorId)
+                ? "Deleted User"
+                : activity.ActorDisplayName,
             CreatedAt = activity.CreatedAt
         };
     }

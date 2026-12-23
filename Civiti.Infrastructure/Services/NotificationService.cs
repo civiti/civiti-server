@@ -88,7 +88,7 @@ public class NotificationService(
             [UserName] = author.DisplayName,
             [IssueTitle] = issue.Title,
             [Notes] = notes,
-            [CtaUrl] = $"{config.FrontendBaseUrl}/issue/{issue.Id}/edit",
+            [CtaUrl] = $"{config.FrontendBaseUrl}/edit-issue/{issue.Id}",
             [CtaText] = "Editează problema"
         });
     }

@@ -14,7 +14,7 @@ public sealed class MyBlockTools(IBlockService blocks, IMcpCitizenContext citize
     [McpServerTool(Name = "block_user")]
     [Description("Block another Civiti user. Their content (issues, comments) becomes hidden from the authenticated user platform-wide. Mirrors POST /api/users/me/blocks. Requires civiti.write scope.")]
     public async Task<object> BlockUser(
-        [Description("Identifier (Guid) of the user to block — Civiti's internal UserProfile.Id.")] Guid blockedUserId,
+        [Description("Identifier (Guid) of the user to block: the user id shown on an issue or comment.")] Guid blockedUserId,
         CancellationToken cancellationToken = default)
     {
         var auth = await citizenContext.RequireCitizenWriteAsync(cancellationToken);
@@ -39,7 +39,7 @@ public sealed class MyBlockTools(IBlockService blocks, IMcpCitizenContext citize
     [McpServerTool(Name = "unblock_user")]
     [Description("Remove a previously-blocked user from the authenticated user's block list. Mirrors DELETE /api/users/me/blocks/{userId}. Requires civiti.write scope.")]
     public async Task<object> UnblockUser(
-        [Description("Identifier (Guid) of the user to unblock — Civiti's internal UserProfile.Id.")] Guid targetUserId,
+        [Description("Identifier (Guid) of the user to unblock: the userId from list_my_blocked_users, or the user id shown on an issue or comment.")] Guid targetUserId,
         CancellationToken cancellationToken = default)
     {
         var auth = await citizenContext.RequireCitizenWriteAsync(cancellationToken);

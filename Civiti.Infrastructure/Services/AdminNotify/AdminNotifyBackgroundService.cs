@@ -205,7 +205,7 @@ public sealed class AdminNotifyBackgroundService(
             [EmailDataKeys.IssueCategory] = issue.Category.ToString(),
             [EmailDataKeys.IssueAddress] = addressLine,
             [EmailDataKeys.IssueUrgency] = issue.Urgency.ToString(),
-            [EmailDataKeys.CtaUrl] = $"{frontendBaseUrl.TrimEnd('/')}/admin/issues/{issue.Id}",
+            [EmailDataKeys.CtaUrl] = $"{frontendBaseUrl.TrimEnd('/')}/admin/issue/{issue.Id}",
             [EmailDataKeys.CtaText] = "Deschide în panoul admin"
         };
     }

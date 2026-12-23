@@ -69,7 +69,7 @@ public static class ClaimsPrincipalExtensions
 
     /// <summary>
     /// Gets the user's display name from user_metadata.
-    /// Falls back through: full_name → name → email prefix
+    /// Falls back through: full_name → display_name → name → email prefix
     /// </summary>
     public static string GetDisplayName(this ClaimsPrincipal user, string? fallbackEmail = null)
     {
@@ -81,8 +81,10 @@ public static class ClaimsPrincipalExtensions
                 using JsonDocument metadata = JsonDocument.Parse(userMetadata);
                 if (metadata.RootElement.ValueKind == JsonValueKind.Object)
                 {
-                    // Try full_name first, then name
+                    // Google and Apple send full_name; the mobile app's email sign-up stores
+                    // what the user typed as display_name.
                     var result = GetStringProperty(metadata.RootElement, "full_name")
+                                 ?? GetStringProperty(metadata.RootElement, "display_name")
                                  ?? GetStringProperty(metadata.RootElement, "name");
                     if (result is not null) return result;
                 }
