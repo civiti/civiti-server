@@ -16,6 +16,7 @@ using Civiti.Application.Push.Models;
 using Civiti.Infrastructure.Configuration;
 using Civiti.Infrastructure.Services;
 using Civiti.Infrastructure.Services.AdminNotify;
+using Civiti.Infrastructure.Services.Apple;
 using Civiti.Infrastructure.Services.Claude;
 using Civiti.Infrastructure.Services.Email;
 using Civiti.Infrastructure.Services.Jwks;
@@ -529,6 +530,24 @@ builder.Services.AddOpenIddict()
     .AddCore(options => options.UseEntityFrameworkCore().UseDbContext<CivitiDbContext>());
 builder.Services.AddScoped<McpAdminSessionRevoker>();
 builder.Services.AddScoped<IMcpAdminAccessService, McpAdminAccessService>();
+
+// Sign in with Apple: ends the app's access to a user's Apple account when they delete theirs
+AppleSignInConfiguration appleSignInConfig = new()
+{
+    TeamId = GetEnvOrConfig("APPLE_TEAM_ID", "AppleSignIn:TeamId"),
+    KeyId = GetEnvOrConfig("APPLE_KEY_ID", "AppleSignIn:KeyId"),
+    PrivateKey = GetEnvOrConfig("APPLE_PRIVATE_KEY", "AppleSignIn:PrivateKey"),
+    ClientId = GetEnvOrConfig("APPLE_CLIENT_ID", "AppleSignIn:ClientId") ?? AppleSignInConfiguration.DefaultClientId
+};
+builder.Services.AddSingleton(appleSignInConfig);
+builder.Services.AddHttpClient(AppleTokenRevoker.HttpClientName, client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(10);
+});
+builder.Services.AddScoped<IAppleTokenRevoker, AppleTokenRevoker>();
+
+if (!appleSignInConfig.IsConfigured)
+    Log.Warning("Sign in with Apple keys not configured — account deletion will not revoke Apple authorizations.");
 
 // Custom services
 builder.Services.AddScoped<ISupabaseService, SupabaseService>();

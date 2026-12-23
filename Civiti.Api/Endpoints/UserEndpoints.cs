@@ -61,7 +61,11 @@ public static class UserEndpoints
     }
 
     private static async Task<IResult> DeleteAccountAsync(
-        HttpContext context, IUserService userService, IMemoryCache memoryCache)
+        HttpContext context,
+        IUserService userService,
+        IMemoryCache memoryCache,
+        IAppleTokenRevoker appleTokenRevoker,
+        string? appleAuthorizationCode)
     {
         var supabaseUserId = context.User.GetSupabaseUserId();
         if (string.IsNullOrEmpty(supabaseUserId))
@@ -77,6 +81,11 @@ public static class UserEndpoints
         try
         {
             var result = await userService.DeleteUserAsync(supabaseUserId);
+
+            if (result != DeleteUserResult.NotFound && !string.IsNullOrWhiteSpace(appleAuthorizationCode))
+            {
+                await appleTokenRevoker.RevokeAsync(appleAuthorizationCode);
+            }
 
             return result switch
             {
@@ -339,10 +348,12 @@ public static class UserEndpoints
             DeleteAccountRequest request,
             HttpContext context,
             IUserService userService,
-            IMemoryCache memoryCache) => DeleteAccountAsync(context, userService, memoryCache))
+            IMemoryCache memoryCache,
+            IAppleTokenRevoker appleTokenRevoker) =>
+            DeleteAccountAsync(context, userService, memoryCache, appleTokenRevoker, request.AppleAuthorizationCode))
         .WithName("DeleteUserAccount")
         .WithSummary("Delete user account (soft delete)")
-        .WithDescription("Permanently soft-deletes the authenticated user's account. Requires a JSON body with confirmation=\"DELETE\". All personal data is anonymized and the Supabase Auth account is removed (best-effort). The user's issues and comments are preserved with author shown as 'Deleted User'. This action cannot be undone. Rate limited to 3 attempts per hour.")
+        .WithDescription("Permanently soft-deletes the authenticated user's account. Requires a JSON body with confirmation=\"DELETE\". All personal data is anonymized and the Supabase Auth account is removed (best-effort). The user's issues and comments are preserved with author shown as 'Deleted User'. This action cannot be undone. Send appleAuthorizationCode, from a Sign in with Apple made just before, to also end the app's access to the user's Apple account; the deletion succeeds even if that step fails. Rate limited to 3 attempts per hour.")
         .Produces(StatusCodes.Status204NoContent)
         .Produces(StatusCodes.Status400BadRequest)
         .Produces(StatusCodes.Status401Unauthorized)
@@ -353,7 +364,12 @@ public static class UserEndpoints
         // DELETE /api/user/account
         // Version 1.0.1 of the mobile app calls this after asking the user to confirm. It cannot be
         // updated over the air, so the route stays until that version is out of use.
-        group.MapDelete(ApiRoutes.User.Account, DeleteAccountAsync)
+        group.MapDelete(ApiRoutes.User.Account, (
+            HttpContext context,
+            IUserService userService,
+            IMemoryCache memoryCache,
+            IAppleTokenRevoker appleTokenRevoker) =>
+            DeleteAccountAsync(context, userService, memoryCache, appleTokenRevoker, appleAuthorizationCode: null))
         .WithName("DeleteUserAccountLegacy")
         .WithSummary("Delete user account (mobile app 1.0.1)")
         .WithDescription("Same as POST /api/user/account/delete, without the confirmation body. Kept for version 1.0.1 of the mobile app; new clients should use the POST route. Shares its limit of 3 attempts per hour.")

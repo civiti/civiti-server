@@ -54,8 +54,15 @@ public static class CommentEndpoints
             var supabaseUserId = context.User.GetSupabaseUserId();
             if (!string.IsNullOrEmpty(supabaseUserId))
             {
-                UserProfileResponse? profile = await userService.GetUserProfileAsync(supabaseUserId);
-                currentUserId = profile?.Id;
+                try
+                {
+                    UserProfileResponse? profile = await userService.GetUserProfileAsync(supabaseUserId);
+                    currentUserId = profile?.Id;
+                }
+                catch (AccountDeletedException)
+                {
+                    // Deleted user with a still-valid JWT — treat as unauthenticated
+                }
             }
 
             PagedResult<CommentResponse>? result = await commentService.GetIssueCommentsAsync(issueId, request, currentUserId);
@@ -135,8 +142,15 @@ public static class CommentEndpoints
             var supabaseUserId = context.User.GetSupabaseUserId();
             if (!string.IsNullOrEmpty(supabaseUserId))
             {
-                UserProfileResponse? profile = await userService.GetUserProfileAsync(supabaseUserId);
-                currentUserId = profile?.Id;
+                try
+                {
+                    UserProfileResponse? profile = await userService.GetUserProfileAsync(supabaseUserId);
+                    currentUserId = profile?.Id;
+                }
+                catch (AccountDeletedException)
+                {
+                    // Deleted user with a still-valid JWT — treat as unauthenticated
+                }
             }
 
             CommentResponse? comment = await commentService.GetCommentByIdAsync(id, currentUserId);
