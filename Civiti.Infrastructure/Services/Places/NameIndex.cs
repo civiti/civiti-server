@@ -6,13 +6,14 @@ namespace Civiti.Infrastructure.Services.Places;
 /// <param name="Entry">Position in the list the index was built from.</param>
 /// <param name="Quality">How well the typed words fit, 1 when every one is spelled as in the name.</param>
 /// <param name="Coverage">How much of the name was typed, 0 to 1.</param>
-/// <param name="IsOldName">Whether it was a former name that matched.</param>
+/// <param name="IsAlias">Whether it was another name of the place that matched, not the one shown.</param>
+/// <param name="IsOldName">Whether that other name is a former one.</param>
 /// <param name="NamesLandmark">Whether a word such as "parcul" or "metrou" was typed and matched.</param>
 /// <param name="IsWhole">Whether the name and the words typed are the same, up to the street type.</param>
 /// <param name="ReadsOneAsNumeral">Whether a typed 1 was taken for the "I" of "Carol I".</param>
 /// <param name="NumbersLeftOut">How many of the numbers typed are neither in the name nor the house number.</param>
 internal readonly record struct NameMatch(
-    int Entry, float Score, float Quality, float Coverage, string Name, bool IsOldName = false,
+    int Entry, float Score, float Quality, float Coverage, string Name, bool IsAlias = false, bool IsOldName = false,
     bool NamesLandmark = false, bool IsWhole = false, bool ReadsOneAsNumeral = false, int NumbersLeftOut = 0);
 
 /// <summary>
@@ -261,7 +262,7 @@ internal sealed class NameIndex
         {
             // "strada" alone lists streets; "strada xyz" must not.
             return onlyTypes && typeMatched
-                ? new NameMatch(name.Entry, 30, 1, 0, name.Text, name.IsOld)
+                ? new NameMatch(name.Entry, 30, 1, 0, name.Text, name.IsAlias, name.IsOld)
                 : null;
         }
         quality /= matchedWeight;
@@ -278,7 +279,7 @@ internal sealed class NameIndex
         score += typeMatched ? 6 : 0;
         score += inOrder ? 2 : 0;
         score -= name.IsOld ? 8 : name.IsAlias ? 1 : 0;
-        return new NameMatch(name.Entry, score, quality, coverage, name.Text, name.IsOld, namesLandmark,
+        return new NameMatch(name.Entry, score, quality, coverage, name.Text, name.IsAlias, name.IsOld, namesLandmark,
             IsWhole: quality > 0.97f && coverage > 0.97f && adjustment > -5 && missed == 0, readsOneAsNumeral, numbersLeftOut);
     }
 

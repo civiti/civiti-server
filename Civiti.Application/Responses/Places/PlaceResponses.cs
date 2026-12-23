@@ -28,7 +28,10 @@ public class PlaceSuggestion
     /// <summary>First line, e.g. "Strada Reșița 14"</summary>
     public string Label { get; set; } = string.Empty;
 
-    /// <summary>Second line, e.g. "Sector 4"; tells apart streets with the same name</summary>
+    /// <summary>
+    /// Second line, e.g. "Sector 4"; tells apart streets with the same name, and says which other or
+    /// former name was found, e.g. "Sector 1 (nume vechi: Șoseaua Kiseleff)"
+    /// </summary>
     public string SecondaryText { get; set; } = string.Empty;
 
     /// <summary>"address", "street" or "place"</summary>

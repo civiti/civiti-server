@@ -39,7 +39,13 @@ internal static class SmallCity
             // Number 5 is between 3 and 7 and once more 3 km west of them; 9 has two entrances 40 m apart.
             Street("Strada Stejarilor", 2, [(44.49, 26.11), (44.49, 26.16)],
                 Number(5, 44.4902, 26.112), Number(3, 44.4902, 26.149), Number(5, 44.4902, 26.150),
-                Number(7, 44.4902, 26.151), Number(9, 44.4902, 26.1520), Number(9, 44.4902, 26.1525))
+                Number(7, 44.4902, 26.151), Number(9, 44.4902, 26.1520), Number(9, 44.4902, 26.1525)),
+            Street("Intrarea Serelor", 2, [(44.475, 26.12), (44.475, 26.121)], Number(5, 44.4752, 26.1205)) with { Importance = 5 },
+            Street("Șoseaua Viilor", 2, [(44.47, 26.12), (44.47, 26.15)], Number(5, 44.4702, 26.125)) with
+            {
+                Importance = 90,
+                Aliases = [new StreetAlias("Intrarea Serelor", IsOld: false)]
+            }
         ],
         [
             new LandmarkData("Parcul Florilor", LandmarkCategory.Park, 30, [], Point(44.4150, 26.055)),

@@ -1141,6 +1141,7 @@ Suggestions for a partly typed address, best first.
 ```
 
 - `kind`: `address` (street and number), `street` (the position is the middle of the street) or `place` (landmark).
+- `secondaryText`: the sector, or the kind of landmark and its sector; the neighbourhood when one sector has two streets with that name. When another name of the place was typed it ends in `(alt nume: ...)` or, for a former name, `(nume vechi: ...)`.
 - `isExact`: false for a street without a number, for a number that is not in the data, whose position is an estimate, and for a number that is on the street in places more than 150 m apart.
 
 **Response 400**: `{ "error": "..." }` when `q` is too long or the position is impossible.

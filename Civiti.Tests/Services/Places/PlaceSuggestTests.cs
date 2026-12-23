@@ -158,6 +158,16 @@ public class PlaceSuggestTests
         Suggest("stejarilor 9")[0].IsExact.Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData("intrarea serelor", "")]
+    [InlineData("serelor", "")]
+    [InlineData("intrarea serelor 5", " 5")]
+    public void Should_Put_The_Street_With_That_Name_Before_One_That_Is_Also_Called_So(string text, string number)
+    {
+        Suggest(text).Select(s => (s.Label, s.SecondaryText)).Should().StartWith(
+            [($"Intrarea Serelor{number}", "Sector 2"), ($"Șoseaua Viilor{number}", "Sector 2 (alt nume: Intrarea Serelor)")]);
+    }
+
     [Fact]
     public void Should_Estimate_A_Missing_Number_Between_Its_Neighbours()
     {

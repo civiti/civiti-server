@@ -69,6 +69,7 @@ internal sealed class PlaceIndex
         }
 
         DropUnlikely(candidates);
+        PutOwnNamesFirst(candidates, query.Sector);
 
         List<PlaceSuggestion> results = [];
         Dictionary<int, Candidate> shown = [];
@@ -129,6 +130,25 @@ internal sealed class PlaceIndex
         var known = candidates.Where(c => c.Number?.Fit == NumberFit.Exact || c.Number is null && c.Match is { IsWhole: true, ReadsOneAsNumeral: false })
             .Select(c => c.Match.Coverage).DefaultIfEmpty(0).Max();
         candidates.RemoveAll(c => c.Number?.Fit is NumberFit.Unknown or NumberFit.FarOutside && c.Match.Coverage < known);
+    }
+
+    /// <summary>
+    /// A large street that has a name only as its other or former one does not come before the street
+    /// that is really called that.
+    /// </summary>
+    private void PutOwnNamesFirst(List<Candidate> candidates, int sector)
+    {
+        var lowest = candidates
+            .Where(c => c.Match is { IsWhole: true, IsAlias: false } && c.Entry < _data.Streets.Length)
+            .Where(c => sector == 0 || IsInSector(c.Entry, sector))
+            .Select(c => c.Score).DefaultIfEmpty(float.MaxValue).Min();
+        for (var i = 0; i < candidates.Count; i++)
+        {
+            if (candidates[i].Match.IsAlias && candidates[i].Score >= lowest)
+            {
+                candidates[i] = candidates[i] with { Score = lowest - 1 };
+            }
+        }
     }
 
     private List<Candidate> Collect(PlaceQuery query, NameIndex.WordCache cache, GeoPoint? near, bool lenient)
@@ -249,7 +269,7 @@ internal sealed class PlaceIndex
             return new PlaceSuggestion
             {
                 Label = label,
-                SecondaryText = $"{LandmarkNames.Describe(landmark.Category)}, {sector}",
+                SecondaryText = $"{LandmarkNames.Describe(landmark.Category)}, {sector}{OtherName(candidate.Match, label)}",
                 Kind = PlaceKinds.Place,
                 Address = $"{LandmarkNames.ForAddress(landmark)}, București",
                 Latitude = landmark.Position.Latitude,
@@ -277,10 +297,7 @@ internal sealed class PlaceIndex
         {
             secondary += $", zona {street.Zone}";
         }
-        if (candidate.Match.IsOldName)
-        {
-            secondary += $" (nume vechi: {candidate.Match.Name})";
-        }
+        secondary += OtherName(candidate.Match, street.Name);
 
         return new PlaceSuggestion
         {
@@ -294,6 +311,12 @@ internal sealed class PlaceIndex
             IsExact = candidate.Number is { Fit: NumberFit.Exact, IsScattered: false }
         };
     }
+
+    /// <summary>Why this place is in the list, when its label does not show it.</summary>
+    private static string OtherName(NameMatch match, string label) =>
+        match.IsOldName ? $" (nume vechi: {match.Name})"
+        : match.IsAlias && PlaceText.Words(match.Name).Except(PlaceText.Words(label)).Any() ? $" (alt nume: {match.Name})"
+        : string.Empty;
 
     // --- reverse ---
 
