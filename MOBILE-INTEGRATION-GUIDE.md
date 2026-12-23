@@ -63,7 +63,7 @@ Numeric values (e.g. `"0"`, `"-1"`, `"+1"`) are rejected even if they map to a v
 ### Important Notes
 
 - **`{id}` in report endpoints** is the target issue/comment `Guid`.
-- **`{userId}` in block endpoints** is the internal `Guid` (the `id` field from user profile responses), **not** the Supabase string ID.
+- **`{userId}` in block endpoints** is either the `user.id` shown on issues and comments (the Supabase ID) or the `userId` from the blocked users list (the internal ID). Both work for blocking and unblocking. `blockedUserId` in the response is always the internal ID.
 - Reporting your own content → `400`
 - Reporting a non-active issue (draft, rejected, etc.) → `400` with `"Issue is not in a reportable state"`
 - Reporting a comment on a non-active issue → `400` with `"Comment is not in a reportable state"`

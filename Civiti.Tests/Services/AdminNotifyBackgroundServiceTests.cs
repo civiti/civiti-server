@@ -102,11 +102,11 @@ public class AdminNotifyBackgroundServiceTests : IDisposable
         sent.Select(s => s.To).Should().BeEquivalentTo(["admin1@example.com", "admin2@example.com"]);
         sent.Should().OnlyContain(s => s.Type == EmailNotificationType.AdminNewIssue);
 
-        // Template received a CtaUrl pointing at /admin/issues/{id}
+        // Template received a CtaUrl pointing at /admin/issue/{id}
         _templateService.Verify(t => t.Render(
             EmailNotificationType.AdminNewIssue,
             It.Is<Dictionary<string, string>>(d =>
-                d.ContainsKey("CtaUrl") && d["CtaUrl"] == $"http://localhost:4200/admin/issues/{issueId}"
+                d.ContainsKey("CtaUrl") && d["CtaUrl"] == $"http://localhost:4200/admin/issue/{issueId}"
                 && d.ContainsKey("IssueTitle"))), Times.Once);
     }
 

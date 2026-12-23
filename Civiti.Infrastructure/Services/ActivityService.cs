@@ -57,7 +57,6 @@ public class ActivityService(
         try
         {
             Issue? issue = await context.Issues
-                .Include(i => i.User)
                 .FirstOrDefaultAsync(i => i.Id == issueId);
 
             if (issue == null)

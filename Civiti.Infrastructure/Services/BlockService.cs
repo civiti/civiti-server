@@ -27,19 +27,20 @@ public class BlockService(
             if (user.IsDeleted)
                 throw new AccountDeletedException();
 
-            if (user.Id == targetUserId)
-                return (false, null, DomainErrors.CannotBlockSelf);
+            // Everything below works on the resolved profile id: the content filters compare
+            // BlockedUserId with the author's internal id, so storing the id as received could
+            // create a block that hides nothing, or let users block themselves.
+            Guid? targetProfileId = await FindProfileIdAsync(context.UserProfiles, targetUserId);
 
-            // Verify target user exists
-            var targetExists = await context.UserProfiles
-                .AnyAsync(u => u.Id == targetUserId);
-
-            if (!targetExists)
+            if (targetProfileId is not { } blockedUserId)
                 return (false, null, DomainErrors.TargetUserNotFound);
+
+            if (user.Id == blockedUserId)
+                return (false, null, DomainErrors.CannotBlockSelf);
 
             // Check if already blocked
             var alreadyBlocked = await context.BlockedUsers
-                .AnyAsync(b => b.UserId == user.Id && b.BlockedUserId == targetUserId);
+                .AnyAsync(b => b.UserId == user.Id && b.BlockedUserId == blockedUserId);
 
             if (alreadyBlocked)
                 return (false, null, DomainErrors.AlreadyBlocked);
@@ -49,7 +50,7 @@ public class BlockService(
             {
                 Id = Guid.NewGuid(),
                 UserId = user.Id,
-                BlockedUserId = targetUserId,
+                BlockedUserId = blockedUserId,
                 CreatedAt = now
             };
 
@@ -58,11 +59,11 @@ public class BlockService(
 
             logger.LogInformation(
                 "User {UserId} blocked user {BlockedUserId}",
-                user.Id, targetUserId);
+                user.Id, blockedUserId);
 
             return (true, new BlockUserResponse
             {
-                BlockedUserId = targetUserId,
+                BlockedUserId = blockedUserId,
                 BlockedAt = now
             }, null);
         }
@@ -98,8 +99,12 @@ public class BlockService(
             if (user.IsDeleted)
                 throw new AccountDeletedException();
 
+            // Deleted accounts stay on the block list, so they have to be found here too.
+            Guid blockedUserId =
+                await FindProfileIdAsync(context.UserProfiles.IgnoreQueryFilters(), targetUserId) ?? targetUserId;
+
             var rowsDeleted = await context.BlockedUsers
-                .Where(b => b.UserId == user.Id && b.BlockedUserId == targetUserId)
+                .Where(b => b.UserId == user.Id && b.BlockedUserId == blockedUserId)
                 .ExecuteDeleteAsync();
 
             if (rowsDeleted == 0)
@@ -107,7 +112,7 @@ public class BlockService(
 
             logger.LogInformation(
                 "User {UserId} unblocked user {BlockedUserId}",
-                user.Id, targetUserId);
+                user.Id, blockedUserId);
 
             return (true, null);
         }
@@ -161,5 +166,21 @@ public class BlockService(
             logger.LogError(ex, "Error getting blocked users for: {SupabaseUserId}", supabaseUserId);
             throw;
         }
+    }
+
+    /// <summary>
+    /// Finds a profile by either of the two ids clients hold: the Supabase auth id, which is what
+    /// issues and comments expose as <c>user.id</c>, or the internal id, which is what the blocked
+    /// users list and the leaderboard return. An internal match wins, so the result is stable.
+    /// </summary>
+    private static async Task<Guid?> FindProfileIdAsync(IQueryable<UserProfile> profiles, Guid id)
+    {
+        var supabaseUserId = id.ToString();
+
+        return await profiles
+            .Where(u => u.Id == id || u.SupabaseUserId == supabaseUserId)
+            .OrderByDescending(u => u.Id == id)
+            .Select(u => (Guid?)u.Id)
+            .FirstOrDefaultAsync();
     }
 }

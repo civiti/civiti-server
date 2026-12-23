@@ -38,7 +38,10 @@ public class CommentService(
                 return null;
             }
 
+            // IgnoreQueryFilters keeps comments whose author deleted their account: User is a required
+            // navigation, so the !IsDeleted filter on UserProfile would drop the comment itself.
             IQueryable<Comment> query = context.Comments
+                .IgnoreQueryFilters()
                 .Include(c => c.User)
                 .Where(c => c.IssueId == issueId && !c.IsDeleted);
 
@@ -54,7 +57,7 @@ public class CommentService(
             // Apply sorting
             query = request.SortBy.ToLowerInvariant() switch
             {
-                "helpful" => request.SortDescending
+                "helpful" or "helpfulcount" => request.SortDescending
                     ? query.OrderByDescending(c => c.HelpfulCount).ThenByDescending(c => c.CreatedAt)
                     : query.OrderBy(c => c.HelpfulCount).ThenBy(c => c.CreatedAt),
                 _ => request.SortDescending
@@ -117,7 +120,9 @@ public class CommentService(
     {
         try
         {
+            // See GetIssueCommentsAsync for why the query filters are lifted.
             IQueryable<Comment> commentQuery = context.Comments
+                .IgnoreQueryFilters()
                 .Include(c => c.User)
                 .Where(c => c.Id == commentId && !c.IsDeleted);
 
@@ -902,7 +907,7 @@ public class CommentService(
             UpdatedAt = comment.UpdatedAt,
             ParentCommentId = comment.ParentCommentId,
             ReplyCount = replyCount,
-            User = comment.User is not null
+            User = comment.User is { IsDeleted: false }
                 ? new CommentUserResponse
                 {
                     // Supabase auth id (JWT sub), not the internal PK — the client compares this
@@ -914,9 +919,9 @@ public class CommentService(
                 }
                 : new CommentUserResponse
                 {
-                    // Deleted author (soft-deleted → filtered out of the Include, or hard-deleted):
-                    // the all-zeros sentinel, matching no caller. Kept UUID-shaped, as this branch
-                    // was before user.id became the Supabase id.
+                    // Deleted author: the all-zeros sentinel, matching no caller, so the Supabase id
+                    // the soft-deleted row still carries never leaves the server. Kept UUID-shaped,
+                    // as this branch was before user.id became the Supabase id.
                     Id = Guid.Empty.ToString(),
                     DisplayName = "Deleted User",
                     PhotoUrl = null,

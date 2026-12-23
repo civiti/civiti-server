@@ -60,6 +60,41 @@ public static class UserEndpoints
         return counter.Increment() > MaxDeleteAttemptsPerHour;
     }
 
+    private static async Task<IResult> DeleteAccountAsync(
+        HttpContext context, IUserService userService, IMemoryCache memoryCache)
+    {
+        var supabaseUserId = context.User.GetSupabaseUserId();
+        if (string.IsNullOrEmpty(supabaseUserId))
+        {
+            return Results.Unauthorized();
+        }
+
+        if (IsDeleteRateLimited(memoryCache, supabaseUserId))
+        {
+            return Results.StatusCode(StatusCodes.Status429TooManyRequests);
+        }
+
+        try
+        {
+            var result = await userService.DeleteUserAsync(supabaseUserId);
+
+            return result switch
+            {
+                DeleteUserResult.NotFound => Results.NotFound(new { error = DomainErrors.UserNotFound }),
+                DeleteUserResult.Deleted => Results.NoContent(),
+                DeleteUserResult.AlreadyDeleted => Results.NoContent(),
+                _ => Results.NoContent()
+            };
+        }
+        catch (InvalidOperationException)
+        {
+            return Results.Problem(
+                detail: "An error occurred while deleting the account. Please try again later.",
+                statusCode: StatusCodes.Status500InternalServerError,
+                title: "Delete Failed");
+        }
+    }
+
     /// <summary>
     /// Maps user-related endpoints to the application
     /// </summary>
@@ -300,48 +335,29 @@ public static class UserEndpoints
         .Produces(StatusCodes.Status404NotFound);
 
         // POST /api/user/account/delete
-        group.MapPost(ApiRoutes.User.AccountDelete, async (
+        group.MapPost(ApiRoutes.User.AccountDelete, (
             DeleteAccountRequest request,
             HttpContext context,
             IUserService userService,
-            IMemoryCache memoryCache) =>
-        {
-            var supabaseUserId = context.User.GetSupabaseUserId();
-            if (string.IsNullOrEmpty(supabaseUserId))
-            {
-                return Results.Unauthorized();
-            }
-
-            if (IsDeleteRateLimited(memoryCache, supabaseUserId))
-            {
-                return Results.StatusCode(StatusCodes.Status429TooManyRequests);
-            }
-
-            try
-            {
-                var result = await userService.DeleteUserAsync(supabaseUserId);
-
-                return result switch
-                {
-                    DeleteUserResult.NotFound => Results.NotFound(new { error = DomainErrors.UserNotFound }),
-                    DeleteUserResult.Deleted => Results.NoContent(),
-                    DeleteUserResult.AlreadyDeleted => Results.NoContent(),
-                    _ => Results.NoContent()
-                };
-            }
-            catch (InvalidOperationException)
-            {
-                return Results.Problem(
-                    detail: "An error occurred while deleting the account. Please try again later.",
-                    statusCode: StatusCodes.Status500InternalServerError,
-                    title: "Delete Failed");
-            }
-        })
+            IMemoryCache memoryCache) => DeleteAccountAsync(context, userService, memoryCache))
         .WithName("DeleteUserAccount")
         .WithSummary("Delete user account (soft delete)")
         .WithDescription("Permanently soft-deletes the authenticated user's account. Requires a JSON body with confirmation=\"DELETE\". All personal data is anonymized and the Supabase Auth account is removed (best-effort). The user's issues and comments are preserved with author shown as 'Deleted User'. This action cannot be undone. Rate limited to 3 attempts per hour.")
         .Produces(StatusCodes.Status204NoContent)
         .Produces(StatusCodes.Status400BadRequest)
+        .Produces(StatusCodes.Status401Unauthorized)
+        .Produces(StatusCodes.Status404NotFound)
+        .Produces(StatusCodes.Status429TooManyRequests)
+        .Produces(StatusCodes.Status500InternalServerError);
+
+        // DELETE /api/user/account
+        // Version 1.0.1 of the mobile app calls this after asking the user to confirm. It cannot be
+        // updated over the air, so the route stays until that version is out of use.
+        group.MapDelete(ApiRoutes.User.Account, DeleteAccountAsync)
+        .WithName("DeleteUserAccountLegacy")
+        .WithSummary("Delete user account (mobile app 1.0.1)")
+        .WithDescription("Same as POST /api/user/account/delete, without the confirmation body. Kept for version 1.0.1 of the mobile app; new clients should use the POST route. Shares its limit of 3 attempts per hour.")
+        .Produces(StatusCodes.Status204NoContent)
         .Produces(StatusCodes.Status401Unauthorized)
         .Produces(StatusCodes.Status404NotFound)
         .Produces(StatusCodes.Status429TooManyRequests)

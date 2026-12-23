@@ -2,6 +2,7 @@ using Civiti.Api.Infrastructure.Constants;
 using Civiti.Domain.Constants;
 using Civiti.Domain.Exceptions;
 using Civiti.Api.Infrastructure.Extensions;
+using Civiti.Api.Infrastructure.Filters;
 using Civiti.Domain.Entities;
 using Civiti.Application.Requests.Issues;
 using Civiti.Application.Responses.Auth;
@@ -198,6 +199,7 @@ public static class IssueEndpoints
                 return Results.BadRequest(new { error = ex.Message });
             }
         })
+        .AddEndpointFilter<EnsureUserProfileFilter>()
         .WithName("CreateIssue")
         .WithSummary("Create a new issue (requires authentication)")
         .WithDescription("Creates a new civic issue report. The issue will be placed in pending status and requires admin approval before becoming publicly visible. Users earn gamification points for creating issues. Rate limited to 10 issues per hour per user to prevent spam.")
@@ -209,7 +211,7 @@ public static class IssueEndpoints
         .Produces(429);
 
         // POST /api/issues/{id}/email-sent
-        group.MapPost(ApiRoutes.Issues.EmailSent, async Task<Results<Ok, BadRequest<string>, NotFound, StatusCodeHttpResult>> (
+        group.MapPost(ApiRoutes.Issues.EmailSent, async Task<Results<NoContent, BadRequest<string>, NotFound, StatusCodeHttpResult>> (
             IIssueService issueService,
             Guid id,
             HttpContext httpContext) =>
@@ -230,12 +232,12 @@ public static class IssueEndpoints
                 };
             }
 
-            return TypedResults.Ok();
+            return TypedResults.NoContent();
         })
         .WithName("ConfirmEmailSent")
         .WithSummary("Confirm that an email was sent about an issue")
         .WithDescription("Increments the email counter for this issue. This is a public endpoint (no authentication required) with rate limiting - each IP can only confirm once per issue per hour to prevent abuse.")
-        .Produces(200)
+        .Produces(StatusCodes.Status204NoContent)
         .Produces(400)
         .Produces(404)
         .Produces(429);
@@ -283,6 +285,7 @@ public static class IssueEndpoints
 
             return TypedResults.Ok(response);
         })
+        .AddEndpointFilter<EnsureUserProfileFilter>()
         .WithName("EnhanceText")
         .WithSummary("Enhance civic issue text using AI (requires authentication)")
         .WithDescription("Uses Claude AI to improve the quality, clarity, and professionalism of civic issue descriptions while preserving all original information. Returns enhanced text in Romanian. If AI enhancement fails, returns the original text with a warning. Rate limited to 10 requests per user per minute.")
@@ -357,6 +360,7 @@ public static class IssueEndpoints
 
             return TypedResults.Ok(response);
         })
+        .AddEndpointFilter<EnsureUserProfileFilter>()
         .WithName("GeneratePetitionBody")
         .WithSummary("Compose a ready-to-copy petition email body for an issue (requires authentication)")
         .WithDescription("Uses Claude AI to compose a concise, coherent petition argument (problem → impact → demand), wrapped in the legally-required O.G. 27/2002 scaffold with bracketed placeholders the citizen fills in from their own email client. If AI is unavailable, returns a deterministic but still-compliant body. Rate limited per user per minute.")
@@ -390,7 +394,7 @@ public static class IssueEndpoints
         .Produces(404);
 
         // POST /api/issues/{id}/vote
-        group.MapPost(ApiRoutes.Issues.Vote, [Authorize] async Task<Results<Ok, BadRequest<string>, NotFound, UnauthorizedHttpResult, ProblemHttpResult>> (
+        group.MapPost(ApiRoutes.Issues.Vote, [Authorize] async Task<Results<NoContent, BadRequest<string>, NotFound, UnauthorizedHttpResult, ProblemHttpResult>> (
             IIssueService issueService,
             HttpContext httpContext,
             Guid id) =>
@@ -418,19 +422,20 @@ public static class IssueEndpoints
                 };
             }
 
-            return TypedResults.Ok();
+            return TypedResults.NoContent();
         })
+        .AddEndpointFilter<EnsureUserProfileFilter>()
         .WithName("VoteForIssue")
         .WithSummary("Vote for an issue (requires authentication)")
         .WithDescription("Registers a community upvote for the specified issue. Users can only vote once per issue and cannot vote on their own issues. Only active issues can be voted on. Awards points to the issue author.")
-        .Produces(200)
+        .Produces(StatusCodes.Status204NoContent)
         .Produces(400)
         .Produces(401)
         .Produces(StatusCodes.Status403Forbidden)
         .Produces(404);
 
         // DELETE /api/issues/{id}/vote
-        group.MapDelete(ApiRoutes.Issues.Vote, [Authorize] async Task<Results<Ok, BadRequest<string>, NotFound, UnauthorizedHttpResult, ProblemHttpResult>> (
+        group.MapDelete(ApiRoutes.Issues.Vote, [Authorize] async Task<Results<NoContent, BadRequest<string>, NotFound, UnauthorizedHttpResult, ProblemHttpResult>> (
             IIssueService issueService,
             HttpContext httpContext,
             Guid id) =>
@@ -458,12 +463,12 @@ public static class IssueEndpoints
                 };
             }
 
-            return TypedResults.Ok();
+            return TypedResults.NoContent();
         })
         .WithName("RemoveVoteFromIssue")
         .WithSummary("Remove vote from an issue (requires authentication)")
         .WithDescription("Removes a previously registered community upvote from the specified issue. Deducts points from the issue author.")
-        .Produces(200)
+        .Produces(StatusCodes.Status204NoContent)
         .Produces(400)
         .Produces(401)
         .Produces(StatusCodes.Status403Forbidden)
