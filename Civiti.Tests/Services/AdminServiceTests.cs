@@ -28,7 +28,43 @@ public class AdminServiceTests : IDisposable
 
     public void Dispose() => _dbFactory.Dispose();
 
+    private async Task<(string AdminSupabaseId, Guid IssueId)> SeedIssueOfDeletedAuthorAsync()
+    {
+        var admin = TestDataBuilder.CreateUser(displayName: "Admin");
+        var author = TestDataBuilder.CreateUser(displayName: "Deleted User");
+        author.IsDeleted = true;
+        var issue = TestDataBuilder.CreateIssue(userId: author.Id, status: IssueStatus.Submitted);
+
+        using var ctx = _dbFactory.CreateContext();
+        ctx.UserProfiles.AddRange(admin, author);
+        ctx.Issues.Add(issue);
+        await ctx.SaveChangesAsync();
+        return (admin.SupabaseUserId, issue.Id);
+    }
+
+    [Fact]
+    public async Task GetPendingIssues_Should_List_Issue_Of_Deleted_Author()
+    {
+        (_, Guid issueId) = await SeedIssueOfDeletedAuthorAsync();
+
+        var result = await CreateService().GetPendingIssuesAsync(new GetPendingIssuesRequest());
+
+        result.TotalItems.Should().Be(1);
+        result.Items.Should().ContainSingle(i => i.Id == issueId && i.UserName == "Deleted User");
+    }
+
     // ── ApproveIssueAsync ──
+
+    [Fact]
+    public async Task ApproveIssue_Should_Publish_Issue_Of_Deleted_Author()
+    {
+        (string adminSupabaseId, Guid issueId) = await SeedIssueOfDeletedAuthorAsync();
+
+        var result = await CreateService().ApproveIssueAsync(issueId, new ApproveIssueRequest(), adminSupabaseId);
+
+        result.Success.Should().BeTrue(result.Message);
+        _notificationService.VerifyNoOtherCalls();
+    }
 
     [Fact]
     public async Task ApproveIssue_Should_Set_Status_To_Active()

@@ -320,6 +320,38 @@ public class UserServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task DeleteUser_Should_Remove_Their_Name_From_The_Activity_Feed()
+    {
+        var user = TestDataBuilder.CreateUser(supabaseUserId: "delete_me", displayName: "Real Name");
+        var other = TestDataBuilder.CreateUser(displayName: "Other User");
+        var issue = TestDataBuilder.CreateIssue(userId: user.Id);
+
+        using (var ctx = _dbFactory.CreateContext())
+        {
+            ctx.UserProfiles.AddRange(user, other);
+            ctx.Issues.Add(issue);
+            foreach (UserProfile actor in new[] { user, other })
+            {
+                ctx.Activities.Add(new Activity
+                {
+                    Type = ActivityType.NewComment,
+                    IssueId = issue.Id,
+                    IssueOwnerUserId = user.Id,
+                    ActorUserId = actor.Id,
+                    ActorDisplayName = actor.DisplayName
+                });
+            }
+            await ctx.SaveChangesAsync();
+        }
+
+        await CreateService().DeleteUserAsync("delete_me");
+
+        using var verifyCtx = _dbFactory.CreateContext();
+        var names = await verifyCtx.Activities.Select(a => a.ActorDisplayName).ToListAsync();
+        names.Should().BeEquivalentTo("Deleted User", "Other User");
+    }
+
+    [Fact]
     public async Task DeleteUser_Should_Call_Supabase_Auth_Deletion()
     {
         var user = TestDataBuilder.CreateUser(supabaseUserId: "supa_delete");

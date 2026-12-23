@@ -739,6 +739,12 @@ public class UserService(
                     .Where(pt => pt.UserId == user.Id)
                     .ExecuteDeleteAsync(cancellationToken);
 
+                // The public activity feed keeps its own copy of the name.
+                await context.Activities
+                    .Where(a => a.ActorUserId == user.Id)
+                    .ExecuteUpdateAsync(
+                        s => s.SetProperty(a => a.ActorDisplayName, user.DisplayName), cancellationToken);
+
                 // Clean up reports submitted by this user and recalculate target counters.
                 // Required because Reports.ReporterId FK uses Restrict to prevent orphaned counts.
                 // Project only TargetType + TargetId to avoid materialising full Report entities.

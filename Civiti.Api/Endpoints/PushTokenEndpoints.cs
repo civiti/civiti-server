@@ -2,7 +2,6 @@ using Civiti.Api.Infrastructure.Constants;
 using Civiti.Domain.Constants;
 using Civiti.Domain.Exceptions;
 using Civiti.Api.Infrastructure.Extensions;
-using Civiti.Api.Infrastructure.Filters;
 using Civiti.Application.Requests.Push;
 using Civiti.Application.Services;
 
@@ -53,7 +52,8 @@ public static class PushTokenEndpoints
                     title: "Account Deleted");
             }
         })
-        .AddEndpointFilter<EnsureUserProfileFilter>()
+        // No EnsureUserProfileFilter here: the app registers the token as soon as it has a session,
+        // which during sign-up is before the user accepts the terms. It retries once they have a profile.
         .WithName("RegisterPushToken")
         .WithSummary("Register a device push token")
         .WithDescription("Associates an Expo push token with the authenticated user. Idempotent — safe to call on every sign-in. If the token is already registered to a different user, it will be reassigned.")

@@ -411,19 +411,16 @@ public static class UserEndpoints
             }
             catch (InvalidOperationException ex) when (ex.Message == DomainErrors.UserProfileNotFound)
             {
-                return Results.Problem(
-                    detail: DomainErrors.UserProfileNotFound,
-                    statusCode: StatusCodes.Status404NotFound,
-                    title: "Profile Not Found");
+                // The profile is created on the first write, so without one there are no issues.
+                return Results.Ok(new PagedResult<IssueListResponse> { Page = actualPage, PageSize = actualPageSize });
             }
         })
         .WithName("GetUserIssues")
         .WithSummary("Get issues created by the authenticated user")
-        .WithDescription("Returns a paginated list of issues created by the authenticated user. Returns 404 if the user's profile does not exist (e.g., token is valid but no Civiti profile was created). Returns 403 if the account has been soft-deleted.")
+        .WithDescription("Returns a paginated list of issues created by the authenticated user, empty if they have no Civiti profile yet. Returns 403 if the account has been soft-deleted.")
         .Produces<PagedResult<IssueListResponse>>()
         .Produces(StatusCodes.Status401Unauthorized)
-        .Produces(StatusCodes.Status403Forbidden)
-        .Produces(StatusCodes.Status404NotFound);
+        .Produces(StatusCodes.Status403Forbidden);
 
         // GET /api/user/leaderboard
         group.MapGet(ApiRoutes.User.Leaderboard, async (
