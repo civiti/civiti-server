@@ -970,6 +970,22 @@ namespace Civiti.Infrastructure.Migrations
                     b.ToTable("NotificationOutboxMessages");
                 });
 
+            modelBuilder.Entity("Civiti.Domain.Entities.PhotoDraftUsage", b =>
+                {
+                    b.Property<Guid>("UserProfileId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Count")
+                        .HasColumnType("integer");
+
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date");
+
+                    b.HasKey("UserProfileId");
+
+                    b.ToTable("PhotoDraftUsage", (string)null);
+                });
+
             modelBuilder.Entity("Civiti.Domain.Entities.PushToken", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1754,6 +1770,15 @@ namespace Civiti.Infrastructure.Migrations
                     b.HasOne("Civiti.Domain.Entities.Issue", null)
                         .WithMany()
                         .HasForeignKey("IssueId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Civiti.Domain.Entities.PhotoDraftUsage", b =>
+                {
+                    b.HasOne("Civiti.Domain.Entities.UserProfile", null)
+                        .WithMany()
+                        .HasForeignKey("UserProfileId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

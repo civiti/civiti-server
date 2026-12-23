@@ -1,5 +1,3 @@
-using System.Net;
-using System.Text;
 using System.Text.Json;
 using System.Threading.RateLimiting;
 using Anthropic.SDK;
@@ -9,6 +7,7 @@ using Civiti.Application.Services;
 using Civiti.Domain.Entities;
 using Civiti.Infrastructure.Configuration;
 using Civiti.Infrastructure.Services.Claude;
+using Civiti.Tests.Helpers;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using Moq;
@@ -25,29 +24,11 @@ namespace Civiti.Tests.Services;
 /// </summary>
 public class ClaudeEnhancementServiceRequestTests
 {
-    private const string ThinkingThenText = """[{"type":"thinking","thinking":"","signature":"sig"},{"type":"text","text":"__TEXT__"}]""";
-
-    private sealed class FakeAnthropicHandler(string stopReason, string text) : HttpMessageHandler
-    {
-        public List<string> RequestBodies { get; } = [];
-
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-        {
-            RequestBodies.Add(await request.Content!.ReadAsStringAsync(cancellationToken));
-            var content = ThinkingThenText.Replace("__TEXT__", JsonEncodedText.Encode(text).ToString());
-            var json = $$$"""{"id":"msg_test","type":"message","role":"assistant","model":"{{{ClaudeConfiguration.Model}}}","content":{{{content}}},"stop_reason":"{{{stopReason}}}","usage":{"input_tokens":10,"output_tokens":10}}""";
-            return new HttpResponseMessage(HttpStatusCode.OK)
-            {
-                Content = new StringContent(json, Encoding.UTF8, "application/json")
-            };
-        }
-    }
-
     private static ClaudeEnhancementService CreateService(FakeAnthropicHandler handler, IPetitionBodyCacheStore? cache = null) =>
         new(new Mock<ILogger<ClaudeEnhancementService>>().Object,
             new ClaudeConfiguration { ApiKey = "sk-test" },
             PartitionedRateLimiter.Create<Guid, Guid>(key => RateLimitPartition.GetNoLimiter(key)),
-            new AnthropicClient(new APIAuthentication("sk-test"), new HttpClient(handler)),
+            handler.CreateClient(),
             cache ?? new Mock<IPetitionBodyCacheStore>().Object);
 
     private static EnhanceTextRequest SampleEnhanceRequest() => new()

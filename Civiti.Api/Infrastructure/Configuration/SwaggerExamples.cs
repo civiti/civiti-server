@@ -463,6 +463,56 @@ public class CommentResponseExample : IExamplesProvider<CommentResponse>
 }
 
 /// <summary>
+/// Example provider for DraftFromPhotosRequest
+/// </summary>
+public class DraftFromPhotosRequestExample : IExamplesProvider<DraftFromPhotosRequest>
+{
+    public DraftFromPhotosRequest GetExamples()
+    {
+        return new DraftFromPhotosRequest
+        {
+            Photos =
+            [
+                // Only the first bytes of a JPEG, to keep the example readable
+                new DraftPhoto { MediaType = "image/jpeg", Data = [0xFF, 0xD8, 0xFF, 0xE0] }
+            ],
+            Note = "E aici de câteva luni și ocolesc toți pe carosabil."
+        };
+    }
+}
+
+/// <summary>
+/// Example provider for PhotoDraftResponse
+/// </summary>
+public class PhotoDraftResponseExample : IExamplesProvider<PhotoDraftResponse>
+{
+    public PhotoDraftResponse GetExamples()
+    {
+        return new PhotoDraftResponse
+        {
+            IsCivicIssue = true,
+            ProblemType = IssueProblemType.IllegalParking,
+            Category = IssueCategory.Transportation,
+            Urgency = UrgencyLevel.Medium,
+            Title = "Mașini parcate pe trotuar",
+            Description = "Mai multe mașini sunt parcate pe trotuar și îl ocupă aproape complet. Pietonii nu mai au loc să treacă.",
+            DesiredOutcome = "Eliberarea trotuarului și montarea unor stâlpișori care să împiedice parcarea.",
+            CommunityImpact = "Pietonii, mai ales părinții cu cărucioare și persoanele cu dizabilități, pot fi nevoiți să meargă pe carosabil.",
+            Confidence = new PhotoDraftConfidence
+            {
+                Category = DraftConfidence.High,
+                Urgency = DraftConfidence.Medium,
+                Title = DraftConfidence.High,
+                Description = DraftConfidence.High,
+                DesiredOutcome = DraftConfidence.Medium,
+                CommunityImpact = DraftConfidence.Medium
+            },
+            Privacy = new PhotoDraftPrivacy { LicensePlatesVisible = true, PhotoIndexes = [0] }
+        };
+    }
+}
+
+/// <summary>
 /// Example provider for AuthorityListResponse
 /// </summary>
 public class AuthorityListResponseExample : IExamplesProvider<AuthorityListResponse>

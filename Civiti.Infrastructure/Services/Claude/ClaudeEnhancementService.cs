@@ -222,8 +222,8 @@ public class ClaudeEnhancementService(
     }
 
     /// <summary>
-    /// The single place a Claude request is shaped. Model and effort come from the
-    /// <see cref="ClaudeConfiguration"/> constants. <c>Thinking</c> is left unset on purpose: the model
+    /// The single place a Claude request is shaped, with the overload below. Model and effort come from
+    /// the <see cref="ClaudeConfiguration"/> constants. <c>Thinking</c> is left unset on purpose: the model
     /// then runs its default adaptive thinking, scaled by effort. An empty <c>ThinkingParameters</c>
     /// would serialize as <c>{"type":"enabled"}</c>, which current models reject. No temperature/top_p/top_k and no
     /// assistant prefill either; current models reject non-default sampling and prefills.
@@ -238,11 +238,28 @@ public class ClaudeEnhancementService(
     };
 
     /// <summary>
+    /// The same request for content that is more than text, with its own effort and with the reply held
+    /// to a JSON schema. A schema and not a forced tool call, which current models reject.
+    /// </summary>
+    internal static MessageParameters BuildMessageParameters(
+        string systemPrompt, List<ContentBase> content, int maxTokens, ThinkingEffort effort, JsonElement outputSchema) => new()
+    {
+        Model = ClaudeConfiguration.Model,
+        MaxTokens = maxTokens,
+        OutputConfig = new OutputConfig { Effort = effort, OutputFormat = new OutputFormat { Schema = outputSchema } },
+        System = [new SystemMessage(systemPrompt)],
+        Messages = [new Message { Role = RoleType.User, Content = content }]
+    };
+
+    /// <summary>
     /// Returns the reply text only when the model finished normally (<c>end_turn</c>), joining every
     /// text block and skipping thinking blocks, which can come first. Returns null (and logs why) for
     /// a missing response, a refusal, a reply cut off at max_tokens, or one with no text.
     /// </summary>
-    internal string? ReadCompletedText(MessageResponse? response, string operation)
+    internal string? ReadCompletedText(MessageResponse? response, string operation) =>
+        ReadCompletedText(logger, response, operation);
+
+    internal static string? ReadCompletedText(ILogger logger, MessageResponse? response, string operation)
     {
         if (response is null)
         {

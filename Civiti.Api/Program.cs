@@ -679,6 +679,7 @@ app.UseAuthorization();
 app.MapAuthEndpoints();
 app.MapUserEndpoints();
 app.MapIssueEndpoints();
+app.MapPhotoDraftEndpoints(); // Report drafts from photos
 app.MapAdminEndpoints();
 app.MapGamificationEndpoints();
 app.MapAuthorityEndpoints();
