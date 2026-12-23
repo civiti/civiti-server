@@ -53,8 +53,9 @@ internal static class SmallCity
             new LandmarkData("Titan", LandmarkCategory.Neighbourhood, 30, [], Point(44.4250, 26.155))
         ],
         [
-            new AreaData("Parcul Florilor",
-                [Point(44.41, 26.05), Point(44.41, 26.06), Point(44.42, 26.06), Point(44.42, 26.05), Point(44.41, 26.05)])
+            // A lake with an island, in a park.
+            new AreaData("Lacul Florilor", [Ring(44.4160, 26.0530, 44.4190, 26.0570), Ring(44.4170, 26.0545, 44.4180, 26.0555)]),
+            new AreaData("Parcul Florilor", [Ring(44.41, 26.05, 44.42, 26.06)])
         ]));
 
     private static StreetData Street(string name, int sector, (double Lat, double Lon)[] line, params HouseNumber[] numbers) =>
@@ -63,6 +64,9 @@ internal static class SmallCity
 
     private static HouseNumber Number(int low, double latitude, double longitude, string suffix = "", int high = 0) =>
         new((ushort)low, suffix, (ushort)high, string.Empty, Point(latitude, longitude));
+
+    private static GeoPoint[] Ring(double south, double west, double north, double east) =>
+        [Point(south, west), Point(south, east), Point(north, east), Point(north, west), Point(south, west)];
 
     private static GeoPoint Point(double latitude, double longitude) => GeoPoint.From(latitude, longitude);
 

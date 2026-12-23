@@ -63,6 +63,14 @@ public class PlaceReverseTests
         answer.DistanceMeters.Should().Be(0);
     }
 
+    [Theory]
+    [InlineData(44.4165, "Lacul Florilor, București")]
+    [InlineData(44.4175, "Parcul Florilor, București")] // on the island
+    public void Should_Not_Take_An_Island_For_The_Lake(double latitude, string expected)
+    {
+        Reverse(latitude, 26.055).Address.Should().Be(expected);
+    }
+
     [Fact]
     public void Should_Give_The_Sector_Alone_Far_From_Everything()
     {

@@ -643,13 +643,13 @@ def build_landmarks(osm, streets, sectors):
     return landmarks
 
 
-def outer_rings(element):
-    """The closed outer outlines of a way or a multipolygon relation, in metres."""
+def closed_rings(element, inner):
+    """The outer outlines of a way or a multipolygon relation, or its holes, in metres."""
     if element["type"] == "way":
-        parts = [[to_xy(p["lon"], p["lat"]) for p in element.get("geometry", [])]]
+        parts = [] if inner else [[to_xy(p["lon"], p["lat"]) for p in element.get("geometry", [])]]
     else:
         parts = [[to_xy(p["lon"], p["lat"]) for p in m["geometry"]] for m in element.get("members", [])
-                 if m["type"] == "way" and m.get("role") != "inner" and "geometry" in m]
+                 if m["type"] == "way" and (m.get("role") == "inner") == inner and "geometry" in m]
     rings = []
     while parts:
         ring = parts.pop(0)
@@ -666,8 +666,26 @@ def outer_rings(element):
     return rings
 
 
+def size_of(ring):
+    return abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(ring, ring[1:]))) / 2
+
+
+def contains(ring, x, y):
+    inside = False
+    for (ax, ay), (bx, by) in zip(ring, ring[1:]):
+        if (ay > y) != (by > y) and x < (bx - ax) * (y - ay) / (by - ay) + ax:
+            inside = not inside
+    return inside
+
+
+def simplify_ring(ring):
+    half = len(ring) // 2
+    return simplify(ring[:half + 1], 5.0)[:-1] + simplify(ring[half:], 5.0)
+
+
 def build_areas(osm, sectors):
-    """Outlines of parks, cemeteries and lakes, for a pin that is far from any street."""
+    """Parks, cemeteries and lakes, for a pin that is far from any street: the outline, then its
+    holes, such as the islands in a lake."""
     areas = []
     for element in osm["elements"]:
         name = clean(element["tags"]["name"])
@@ -676,15 +694,14 @@ def build_areas(osm, sectors):
             continue
         if name == "Dâmbovița":
             continue  # its quays are streets
-        for ring in outer_rings(element):
-            size = abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(ring, ring[1:]))) / 2
+        holes = [hole for hole in closed_rings(element, inner=True) if size_of(hole) >= 500]
+        for ring in closed_rings(element, inner=False):
             # Closer than 30 m to its edge the street wins, so tiny areas would never be used.
-            if size >= 5000 and any(sectors.at(*p) for p in ring):
-                half = len(ring) // 2
-                outline = simplify(ring[:half + 1], 5.0)[:-1] + simplify(ring[half:], 5.0)
-                if len(outline) > 3:
-                    areas.append((size, label_of(category, name), outline))
-    return [(name, outline) for _, name, outline in sorted(areas)]  # smallest first: the lake in the park
+            if size_of(ring) >= 5000 and any(sectors.at(*p) for p in ring):
+                rings = [simplify_ring(r) for r in [ring] + [hole for hole in holes if contains(ring, *hole[0])]]
+                if len(rings[0]) > 3:
+                    areas.append((size_of(ring), label_of(category, name), [r for r in rings if len(r) > 3]))
+    return [(name, rings) for _, name, rings in sorted(areas)]  # smallest first: the lake in the park
 
 
 # --- output -------------------------------------------------------------------------------------
@@ -811,10 +828,12 @@ def write(path, timestamp, sectors, streets, landmarks, zones, areas):
         last = out.points(degrees([(x, y)]), 1e5, last)
 
     out.uint(len(areas))
-    for name, outline in areas:
+    for name, rings in areas:
         out.text(name)
-        out.uint(len(outline))
-        last = out.points(degrees(outline), 1e5, last)
+        out.uint(len(rings))
+        for ring in rings:
+            out.uint(len(ring))
+            last = out.points(degrees(ring), 1e5, last)
 
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "wb") as file:

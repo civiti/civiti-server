@@ -48,8 +48,9 @@ internal enum LandmarkCategory
 
 internal sealed record LandmarkData(string Name, LandmarkCategory Category, int Importance, string[] Aliases, GeoPoint Position);
 
-/// <summary>The outline of a park, cemetery or lake.</summary>
-internal sealed record AreaData(string Name, GeoPoint[] Outline);
+/// <summary>A park, cemetery or lake.</summary>
+/// <param name="Rings">The outline, then its holes, such as the islands in a lake.</param>
+internal sealed record AreaData(string Name, GeoPoint[][] Rings);
 
 /// <param name="Rings">Longitude and latitude in degrees; closed, so the first vertex is repeated at the end.</param>
 internal sealed record SectorData(int Number, (double Lon, double Lat)[][] Rings);
@@ -165,7 +166,13 @@ internal sealed record PlaceData(
         var areas = new AreaData[reader.UInt()];
         for (var i = 0; i < areas.Length; i++)
         {
-            areas[i] = new AreaData(reader.Text(), reader.Points(ref last));
+            var name = reader.Text();
+            var rings = new GeoPoint[reader.UInt()][];
+            for (var r = 0; r < rings.Length; r++)
+            {
+                rings[r] = reader.Points(ref last);
+            }
+            areas[i] = new AreaData(name, rings);
         }
 
         return new PlaceData(osmTimestamp, sectorsVersion, sectors, streets, landmarks, areas);

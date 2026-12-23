@@ -398,10 +398,14 @@ internal sealed class PlaceIndex
         foreach (AreaData area in _data.Areas)
         {
             var inside = false;
-            for (var i = 1; i < area.Outline.Length; i++)
+            // A point in a hole crosses two rings, so it comes out as outside.
+            foreach (GeoPoint[] ring in area.Rings)
             {
-                GeoPoint a = area.Outline[i - 1], b = area.Outline[i];
-                inside ^= Geometry.Crosses(longitude, latitude, a.Longitude, a.Latitude, b.Longitude, b.Latitude);
+                for (var i = 1; i < ring.Length; i++)
+                {
+                    GeoPoint a = ring[i - 1], b = ring[i];
+                    inside ^= Geometry.Crosses(longitude, latitude, a.Longitude, a.Latitude, b.Longitude, b.Latitude);
+                }
             }
             if (inside)
             {
