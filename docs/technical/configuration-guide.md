@@ -78,6 +78,11 @@ PORT=8080  # Railway provides this
 # see docs/technical/ai-models.md.
 CLAUDE_API_KEY=your-claude-api-key
 
+# Civiti-Server only, optional; see "Sign in with Apple" below.
+APPLE_TEAM_ID=your-10-character-team-id
+APPLE_KEY_ID=your-10-character-key-id
+APPLE_PRIVATE_KEY=base64-encoded-p8-file
+
 # Civiti-Auth only. Required outside Development; see "Civiti-Auth token keys" below.
 OIDC_SIGNING_KEY=base64-encoded-pem-rsa-private-key
 OIDC_ENCRYPTION_KEY=base64-encoded-pem-rsa-private-key
@@ -181,6 +186,21 @@ openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 | base64 -w0 \
 To check it worked, look for `OpenIddict signing and encryption keys loaded from configuration.` in the Civiti-Auth startup logs, and confirm the `kid` at `/.well-known/jwks` stays the same across a redeploy.
 
 Replacing a key signs everyone out once, so only rotate on a suspected leak or a schedule you've announced. Civiti-Auth loads one key of each kind, so there's no overlap period.
+
+### Sign in with Apple
+
+When someone who uses Sign in with Apple deletes their account, Civiti-Server also ends the app's access to their Apple account. It needs a key from the Apple developer account (Certificates, Identifiers & Profiles → Keys) with Sign in with Apple enabled for the app `com.sorvas.civiti`.
+
+Without the three variables, or if Apple refuses the request, the account is still deleted and the log says that nothing was revoked.
+
+`APPLE_PRIVATE_KEY` is the downloaded `.p8` file, base64-encoded onto one line. To set it without the value appearing in your shell history:
+
+```bash
+base64 -w0 AuthKey_XXXXXXXXXX.p8 \
+  | railway variable set APPLE_PRIVATE_KEY --stdin --skip-deploys --service Civiti-Server --environment production
+```
+
+`APPLE_CLIENT_ID` is only needed if the app's bundle ID changes.
 
 ### Verifying Configuration
 
