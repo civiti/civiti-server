@@ -1,0 +1,101 @@
+# Address search and sector lookup
+
+`/api/places` answers two questions for the report screen of the mobile app:
+
+- **suggest**: what address, street or landmark in București is being typed?
+- **reverse**: which sector and which address is this point on the map?
+
+It runs on data shipped with the server. There is no outside provider, no key and no cost per
+request, and what people type and where they are stays on our server, which logs neither.
+
+The endpoints are described in [api-specification.md](../api-specification.md#places-endpoints) and in Swagger.
+They only help to fill in the form; creating and editing issues does not depend on them.
+
+## Parts
+
+| Where | What |
+|---|---|
+| `Civiti.Application/Services/IPlaceSearch.cs` | The interface. Another source of addresses can replace this one behind it. |
+| `Civiti.Infrastructure/Services/Places/OsmPlaceSearch.cs` | Loads the data once and answers. |
+| `PlaceSearchWarmupService` | Starts the load in the background after start-up. A request that comes earlier waits for the same load. If loading fails, the error is logged, the rest of the API runs, the request gets a 503 and the next one tries again. |
+| `PlaceIndex.cs` | Ranking, texts, and the rules for the address of a point. |
+| `PlaceQuery.cs`, `PlaceText.cs` | Reading what was typed: abbreviations, ranks, numbers, sector. |
+| `NameIndex.cs` | Comparing the words with every name. |
+| `HouseNumbers.cs` | The position of a number, known or estimated. |
+| `StreetMap.cs`, `SectorMap.cs` | The nearest street and number; the sector and its borders. |
+| `Data/bucharest-places.bin.gz` | The data, embedded in the assembly. |
+| `scripts/build-places-data.py` | Builds that file. |
+| `Civiti.Api/Infrastructure/Configuration/PlacesLogFilter.cs` | Keeps the query string of these endpoints out of the log. |
+
+## The data
+
+| | Source | Licence |
+|---|---|---|
+| 5,216 streets, 136,333 house numbers, 3,397 landmarks, 162 outlines of parks, cemeteries and lakes | OpenStreetMap, state of 2026-12-23 | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
+| Borders of the six sectors, not simplified | ANCPI, version 20260709 | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+
+- **Show the credit.** Every answer has an `attribution` text. It has to be visible wherever the results are.
+- The file is a database derived from OpenStreetMap, so it is itself under the ODbL. `NOTICE.txt` next to it says so and has to stay with it.
+- Only what lies inside the six sectors is kept.
+- Pieces of a street with the same name are joined when they are less than 500 m apart. Otherwise they are different streets, told apart in the list by sector and, inside one sector, by neighbourhood.
+- An address whose street is not drawn under that name goes to a street with a very similar name within 150 m (a spelling variant), or else becomes a street known only from its numbers.
+
+### Rebuilding
+
+```bash
+python3 scripts/build-places-data.py --cache /tmp/places-cache-$(date +%F)
+dotnet test Civiti.Tests/Civiti.Tests.csproj -c Release
+```
+
+It needs Python 3 and nothing else. It downloads about 35 MB into the cache folder and takes a few
+minutes, most of them waiting for Overpass; when Overpass is busy the script waits and tries again.
+Files already in the folder are not downloaded again, and the same folder always gives the same
+bytes. A few tests name real addresses and may need a new example after a rebuild. Update the date
+in `NOTICE.txt` and the table above.
+
+Once or twice a year is enough: streets change slowly.
+
+## How suggestions are found
+
+1. **Clean up**: lower case, no diacritics (comma or cedilla), punctuation out.
+2. **Split and expand**: "bd", "b-dul", "șos.", "p-ța" and the like become the street type; "sg maj", "gen", "dr" become the rank. "dr" stays both Doctor and Drumul. Block, staircase, floor, flat and postcode are dropped; "sector 4" is taken out and used as a preference.
+3. **Read the number in every possible way.** In "13 septembrie 90" and "1 decembrie 1918 12" only the street names tell which number is the house, so each reading is scored and the best one wins.
+4. **Compare every name.** Words may be in any order. A word matches when it is the same, the start of a longer word, the same word with another ending, or one typing mistake away (two from 8 letters). A rank or street type may be missing or wrong; any other word must match. Only if nothing is found, one unknown word is forgiven.
+5. **Rank**, in this order of weight: how much of the name was typed and how well it fits; whether the number exists on that street; distance to the given position; how long and important the street is. The shorter the text, the more the last two count. Streets come before landmarks unless the text names one ("parcul ...", "metrou ...").
+6. **Trim**: with a clear answer the guesses are left out, so the list can be shorter than the limit.
+
+A house number is never dropped or changed. If it is known, `isExact` is true. If not, the position
+is estimated between its neighbours, on the street, and `isExact` is false. A number inside a known
+range (51 in 49-53) counts as known.
+
+## How the address of a point is found
+
+1. The sector, from the ANCPI polygons. Outside all six there is no address.
+2. The street the point is **on**: the distance to the middle of each street, measured against its width. The nearest building is not used first, because it often belongs to the street behind.
+3. The nearest number on that street, up to about 45 m from the kerb. Farther than that, the street alone.
+4. More than 15 m from any kerb, a building with a number within 20 m wins. More than 25 m away and inside a park, cemetery or lake, its name is the address. Beyond 300 m from a street there is only the sector.
+
+`nearDistrictBorder` is true when another sector is within 30 m, about the error of a phone's position.
+
+## Measured
+
+On the data of 2026-12-23, Release build, on a development machine:
+
+| | |
+|---|---|
+| Load, in the background | 0.2 to 0.5 s |
+| Memory | 13 MB for the index; the process grows by about 35 MB while loading |
+| One search | half within 0.5 ms, 95 of 100 within 3 ms |
+| 200 random streets of the official register, those that exist in OpenStreetMap | 185 of 185 first by name, 114 first and 154 among five from 5 letters |
+| 3 letters and a position within 1 km, 200 streets | 161 first, 196 among five |
+| 200 random addresses | 200 found exactly, first in the list |
+| One typing mistake, 200 streets | 198 first, 200 among five |
+| 200 random points on a street | 200 the same street; 193 when moved 5 m aside |
+| Estimated positions, by hiding 3,738 known numbers | half within 10 m, 95 of 100 within 69 m |
+
+## Limits
+
+- It covers the six sectors only, not Ilfov.
+- It knows what OpenStreetMap knows. About 8 of 100 streets of the official register (2021) are missing or written differently, and 578 streets have no house numbers; there every number is an estimate.
+- Five letters are often not enough: up to a hundred streets can share them. A position helps more than another letter.
+- The sector comes from the point, not from the address. On a street that is itself the border the two sides are in different sectors, which is what `nearDistrictBorder` is for.

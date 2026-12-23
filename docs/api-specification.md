@@ -1104,6 +1104,85 @@ Get user leaderboard.
 }
 ```
 
+### 📍 Places Endpoints
+
+Address search and sector lookup for București, on data shipped with the server. How it works, its
+limits and the licences: [technical/places-search.md](technical/places-search.md).
+
+#### GET /api/places/suggest
+Suggestions for a partly typed address, best first.
+
+**Authentication**: Required
+**Method**: `GET`
+**URL**: `/api/places/suggest`
+
+**Query Parameters**:
+- `q` (string): The text typed so far, at most 120 characters. With fewer than 2 letters or digits the list is empty.
+- `lat`, `lng` (number, optional): A position; nearer results move up. Give both or neither.
+- `limit` (integer, optional): 1 to 10, default 5. Values outside the range are moved to its ends.
+
+**Response 200 (Success)**:
+```json
+{
+  "items": [
+    {
+      "label": "Strada Reșița 14",
+      "secondaryText": "Sector 4",
+      "kind": "address",
+      "address": "Strada Reșița 14, București",
+      "latitude": 44.38429,
+      "longitude": 26.10154,
+      "district": "Sector 4",
+      "isExact": true
+    }
+  ],
+  "attribution": "© OpenStreetMap contributors (ODbL). Limitele sectoarelor: ANCPI (CC BY 4.0)"
+}
+```
+
+- `kind`: `address` (street and number), `street` (the position is the middle of the street) or `place` (landmark).
+- `isExact`: false for a street without a number and for a number that is not in the data, whose position is an estimate.
+
+**Response 400**: `{ "error": "..." }` when `q` is too long or the position is impossible.
+**Response 401**: Not signed in.
+**Response 503**: `{ "error": "..." }` when the data could not be loaded.
+
+---
+
+#### GET /api/places/reverse
+The sector and address of a point on the map.
+
+**Authentication**: Required
+**Method**: `GET`
+**URL**: `/api/places/reverse`
+
+**Query Parameters**:
+- `lat`, `lng` (number, required)
+
+**Response 200 (Success)**:
+```json
+{
+  "inServiceArea": true,
+  "district": "Sector 1",
+  "address": "Bulevardul Dacia 71, București",
+  "street": "Bulevardul Dacia",
+  "houseNumber": "71",
+  "distanceMeters": 17,
+  "nearDistrictBorder": true,
+  "nearbyDistricts": ["Sector 2"],
+  "attribution": "© OpenStreetMap contributors (ODbL). Limitele sectoarelor: ANCPI (CC BY 4.0)"
+}
+```
+
+- Outside the six sectors `inServiceArea` is false and `district`, `address`, `street`, `houseNumber` and `distanceMeters` are null.
+- `street` and `houseNumber` are null in a park, cemetery or lake, where `address` is its name. All three are null when nothing is within 300 m.
+- `distanceMeters`: to the house number, or to the middle of the street when there is no number.
+- `nearDistrictBorder`: another sector is within about 30 m; `nearbyDistricts` lists those sectors, nearest first.
+
+**Response 400**: `{ "error": "..." }` when the position is missing or impossible.
+**Response 401**: Not signed in.
+**Response 503**: `{ "error": "..." }` when the data could not be loaded.
+
 ## 🔧 Utility Endpoints
 
 #### GET /api/health
