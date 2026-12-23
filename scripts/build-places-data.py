@@ -227,6 +227,12 @@ def clean_street(name):
     return name[:1].upper() + name[1:], old
 
 
+# A street and a house number, as in "Strada Lacul Plopului 7", but not "Strada Anul 1821". The way to a
+# house is sometimes named like this, and the street of a building sometimes written like this.
+HOUSE_IN_NAME = re.compile(r"^(.*?[^\W\d_]{2}\.?),?\s*(?:\bnr\.?|\bnum[aă]rul)?\s*"
+                           r"\b(?<!sector )(\d{1,3}[a-z]?(?:-\d{1,3}[a-z]?)?)$", re.I)
+
+
 def plain(text):
     text = unicodedata.normalize("NFD", text.lower())
     return "".join(c for c in text if not unicodedata.combining(c))
@@ -273,6 +279,7 @@ RANK = {"motorway": 5, "trunk": 6, "primary": 6, "secondary": 5, "tertiary": 4, 
 MINOR = {"service", "footway", "path", "track", "steps", "construction", "busway", "pedestrian"}
 MERGE_METRES = 500.0
 ATTACH_METRES = 800.0
+DRIVEWAY_METRES = 1500.0  # the drawn part of a street may end long before the house
 
 
 class Street:
@@ -358,8 +365,11 @@ def build_streets(osm, sectors):
     for name in [n for n in by_name if not TYPED.match(n) and loose_key(n) in typed]:
         by_name[typed[loose_key(name)]] += by_name.pop(name)
 
+    keys = Counter(loose_key(n) for n in by_name)
+    driveways = {n: match[1] for n in sorted(by_name) if (match := HOUSE_IN_NAME.match(n)) and keys[loose_key(match[1])]}
+
     streets = []
-    for name in sorted(by_name):
+    for name in sorted(set(by_name) - set(driveways)):
         for group in cluster(by_name[name], lambda w: densify(w[2], 60.0), MERGE_METRES):
             street = Street(name)
             for tags, highway, piece, old in group:
@@ -379,6 +389,14 @@ def build_streets(osm, sectors):
                 spelled[strict_key(alias)] = alias
             street.aliases = {alias: street.aliases[alias] for alias in spelled.values()}
             streets.append(street)
+
+    for name, base in driveways.items():
+        for _, highway, piece, _ in by_name[name]:
+            candidates = [(not same_type(base, s.name), min(s.distance(*p) for p in piece), i)
+                          for i, s in enumerate(streets) if loose_key(s.name) == loose_key(base)]
+            _, distance, index = min(candidates)
+            if distance <= DRIVEWAY_METRES:
+                streets[index].lines.append((HALF_WIDTH.get(highway, 6), 2, simplify(piece, 1.5)))
     return streets
 
 
@@ -444,11 +462,13 @@ def attach_addresses(tsv, streets, sectors, stats):
         if not sectors.at(x, y):
             continue
         stats["address objects in the city"] += 1
-        numbers = parse_numbers(row["addr:housenumber"])
+        name, number = clean_street(written)[0], row["addr:housenumber"]
+        if name not in exact and (match := HOUSE_IN_NAME.match(name)):
+            name, number = match[1], match[2]  # "Ion Mihalache 335", number "16": building 16 at number 335
+        numbers = parse_numbers(number)
         if not written or not numbers:
             stats["  without a street or a usable number"] += 1
             continue
-        name = clean_street(written)[0]
         found = None
         for table, key in ((exact, name), (strict, strict_key(name)), (loose, loose_key(name))):
             candidates = [s for s in table.get(key, ()) if same_type(name, s.name)]
@@ -796,7 +816,7 @@ def write(path, timestamp, sectors, streets, landmarks, zones, areas):
         out.uint(len(outline))
         last = out.points(degrees(outline), 1e5, last)
 
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "wb") as file:
         file.write(gzip.compress(bytes(out.data), 9, mtime=0))
     return len(out.data), os.path.getsize(path)
