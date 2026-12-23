@@ -353,6 +353,33 @@ Track that user sent an email for this issue.
 }
 ```
 
+---
+
+#### POST /api/issues/draft-from-photos
+Suggest the texts and the classification of a report from 1 to 4 photos, using AI. Nothing is saved. When the AI cannot help, the answer is still 200, with empty fields and `usedFallback: true`.
+
+**Authentication**: Required
+**Method**: `POST`
+**URL**: `/api/issues/draft-from-photos`
+
+Request, response, status codes and limits: [`api/endpoints/draft-from-photos.md`](api/endpoints/draft-from-photos.md).
+
+### 🏛️ Authorities Endpoints
+
+#### GET /api/authorities/suggested
+Get at most 5 authorities to suggest for a problem in a sector, in order, each with a `preselected` flag.
+
+**Authentication**: None
+**Method**: `GET`
+**URL**: `/api/authorities/suggested`
+
+**Query Parameters** (all optional):
+- `district` (string): Sector, e.g. `Sector 3`
+- `problemType` (string): Problem type, e.g. `illegalParking`
+- `category` (string): Issue category, used when the problem type is missing
+
+Response and rules: [`api/endpoints/suggested-authorities.md`](api/endpoints/suggested-authorities.md).
+
 ### 👤 User Management Endpoints
 
 #### GET /api/user/gamification
@@ -1211,6 +1238,7 @@ All error responses follow this structure:
 - **404 Not Found**: Resource not found
 - **409 Conflict**: Resource already exists or conflict
 - **422 Unprocessable Entity**: Validation errors
+- **413 Payload Too Large**: Request body over the limit of the endpoint
 - **429 Too Many Requests**: Rate limit exceeded  
 - **500 Internal Server Error**: Server error
 
@@ -1222,6 +1250,8 @@ All error responses follow this structure:
 - `VALIDATION_ERROR`: Request validation failed
 - `PERMISSION_DENIED`: Insufficient permissions
 - `RATE_LIMIT_EXCEEDED`: Too many requests
+- `PHOTO_DRAFT_RATE_LIMITED`: Too many drafts from photos in the current minute
+- `PHOTO_DRAFT_DAILY_LIMIT`: The daily number of drafts from photos is used up
 - `EMAIL_ALREADY_TRACKED`: Email already tracked for this issue
 - `PROFILE_ALREADY_EXISTS`: User profile already exists
 
@@ -1237,6 +1267,7 @@ All error responses follow this structure:
 - Authenticated endpoints: 1000 requests/hour per user  
 - Admin endpoints: 10000 requests/hour per admin
 - Email tracking: 10 requests/hour per user per issue
+- Drafts from photos: 3 per minute and 20 per day per user
 
 ### Input Validation
 - All inputs validated and sanitized
