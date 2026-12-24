@@ -40,7 +40,8 @@ public class ClaudeEnhancementService(
         {ReportVoice.Rules}
 
         Ce păstrezi:
-        - Toate informațiile din textul original, mai ales ce a adăugat sau a corectat cetățeanul. NU inventa informații noi și NU schimba locațiile sau datele menționate. Îmbunătățește DOAR modul de exprimare, păstrând sensul original.
+        - Toate informațiile din textul original, mai ales ce a adăugat sau a corectat cetățeanul. NU inventa informații noi, NU schimba locațiile sau datele menționate și NU adăuga cereri, urmări sau concluzii pe care cetățeanul nu le-a scris. Îmbunătățește DOAR modul de exprimare, păstrând sensul original.
+        - Cât de sigur este cetățeanul: ce scrie că „pare” sau că este „aparent” rămâne așa, iar ce afirmă rămâne afirmat.
         - Dacă textul descrie o fotografie („În fotografii se poate observa un teren…”), păstrează faptele și scoate referirea la fotografie.
         - Scrie în română corectă, cu diacritice, chiar dacă originalul nu le are, fără Markdown.
 

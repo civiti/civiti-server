@@ -43,7 +43,7 @@ Every request is built in `ClaudeEnhancementService.BuildMessageParameters`; pho
 
 ## How a report sounds
 
-`ReportVoice` holds the rules for the tone of a report: a citizen who reports a problem, not somebody who describes a picture. The photo draft and the text enhancement both include them, so change them there and not in one prompt. After a change, try both features: a text that says less than it should, or claims more than the photos show, is not caught by any test.
+`ReportVoice` holds the rules for the tone of a report: a citizen who reports a problem, not somebody who describes a picture. The photo draft and the text enhancement both include them, so change them there and not in one prompt. What a text may claim is not in there, because it differs: a draft says firmly what the photos show, and an enhanced text stays exactly as sure as the citizen was. After a change, try both features: a text that says less than it should, or claims more than the photos show, is not caught by any test.
 
 ## Drafts from photos
 

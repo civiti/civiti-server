@@ -3,16 +3,16 @@ namespace Civiti.Infrastructure.Services.Claude;
 /// <summary>
 /// How a report has to sound, for every prompt that writes or rewrites one. Without it the model
 /// describes the photo it was given ("În fotografie se observă un teren…") instead of reporting the
-/// problem, and that text ends up in the petition to the authorities.
+/// problem, and that text ends up in the petition to the authorities. Only tone belongs here: what a
+/// text may claim differs between a draft from photos and a text the citizen wrote.
 /// </summary>
 internal static class ReportVoice
 {
     internal const string Rules = """
         Cum sună o sesizare:
-        - Scrie ca un cetățean care a fost la fața locului și cere autorităților să rezolve o problemă.
-        - Începe direct cu problema: ce este în neregulă și unde anume (pe trotuar, pe carosabil, pe spațiul verde). Continuă cu starea locului și cu ce poate provoca problema.
+        - Scrie ca un cetățean care a fost la fața locului și sesizează autorităților o problemă.
+        - Începe direct cu problema: ce este în neregulă și unde anume (pe trotuar, pe carosabil, pe spațiul verde). Continuă cu starea locului.
         - Textul trebuie să se înțeleagă fără fotografii. NU pomeni fotografii, imagini sau cadre și NU folosi „se observă”, „se poate vedea”, „se vede”, „este vizibil”, „apare” sau altceva care descrie o imagine.
-        - Spune hotărât ce este clar. Scrie „pare” sau „aparent” numai când chiar nu se poate ști, de exemplu că o mașină este abandonată.
         """;
 
     /// <summary>For the drafts from photos. Different problems, so that none of them becomes a template.</summary>
