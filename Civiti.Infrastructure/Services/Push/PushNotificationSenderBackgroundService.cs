@@ -1,7 +1,9 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using Civiti.Infrastructure.Data;
 using Civiti.Infrastructure.Configuration;
@@ -23,6 +25,10 @@ public class PushNotificationSenderBackgroundService(
 {
     private const string ExpoPushUrl = "https://exp.host/--/api/v2/push/send";
     private const int MaxErrorBodyLength = 500;
+    private const int MaxSendAttempts = 2;
+
+    // Expo names the tokens of a refused request in its answer; they must not reach the logs.
+    private static readonly Regex PushTokenPattern = new(@"(Expo(?:nent)?PushToken)\[[^\]]*\]?", RegexOptions.Compiled);
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -107,24 +113,7 @@ public class PushNotificationSenderBackgroundService(
         for (int i = 0; i < payloads.Count; i += config.BatchSize)
         {
             var batch = payloads.Skip(i).Take(config.BatchSize).ToList();
-            try
-            {
-                staleTokens.AddRange(await SendBatchAsync(client, batch, ct));
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException oce || oce.CancellationToken != ct)
-            {
-                logger.LogWarning(ex, "First attempt failed for push batch {BatchIndex} (HTTP {StatusCode}), retrying once...",
-                    i / config.BatchSize, (ex as HttpRequestException)?.StatusCode);
-                try
-                {
-                    staleTokens.AddRange(await SendBatchAsync(client, batch, ct));
-                }
-                catch (Exception retryEx) when (retryEx is not OperationCanceledException retryOce || retryOce.CancellationToken != ct)
-                {
-                    logger.LogError(retryEx, "Failed to send push batch {BatchIndex} for user {UserId} ({TokenCount} tokens, HTTP {StatusCode})",
-                        i / config.BatchSize, message.UserId, batch.Count, (retryEx as HttpRequestException)?.StatusCode);
-                }
-            }
+            staleTokens.AddRange(await DeliverBatchAsync(client, batch, i / config.BatchSize, message.UserId, ct));
         }
 
         // Remove stale tokens using the already-open context
@@ -143,6 +132,59 @@ public class PushNotificationSenderBackgroundService(
             }
         }
     }
+
+    /// <summary>
+    /// Sends a batch, retrying once when the failure may be temporary, and returns its stale tokens.
+    /// Expo refuses a whole request over a single token, for instance when the user's phones run app
+    /// builds from different Expo projects. A refused request delivers nothing, so its tokens are then
+    /// sent one by one and only the ones Expo refuses miss the notification.
+    /// </summary>
+    private async Task<List<string>> DeliverBatchAsync(
+        HttpClient client, List<ExpoPushPayload> batch, int batchIndex, Guid userId, CancellationToken ct)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            try
+            {
+                return await SendBatchAsync(client, batch, ct);
+            }
+            catch (HttpRequestException ex) when (batch.Count > 1 && IsRefusedForContent(ex.StatusCode))
+            {
+                logger.LogWarning(ex, "Expo refused push batch {BatchIndex} (HTTP {StatusCode}), sending its {TokenCount} tokens one by one",
+                    batchIndex, ex.StatusCode, batch.Count);
+                break;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException oce || oce.CancellationToken != ct)
+            {
+                HttpStatusCode? statusCode = (ex as HttpRequestException)?.StatusCode;
+                if (attempt < MaxSendAttempts && !IsRefusedForContent(statusCode))
+                {
+                    logger.LogWarning(ex, "First attempt failed for push batch {BatchIndex} (HTTP {StatusCode}), retrying once...",
+                        batchIndex, statusCode);
+                    continue;
+                }
+
+                logger.LogError(ex, "Failed to send push batch {BatchIndex} for user {UserId} ({TokenCount} tokens, HTTP {StatusCode})",
+                    batchIndex, userId, batch.Count, statusCode);
+                return [];
+            }
+        }
+
+        var staleTokens = new List<string>();
+        foreach (ExpoPushPayload payload in batch)
+            staleTokens.AddRange(await DeliverBatchAsync(client, [payload], batchIndex, userId, ct));
+
+        return staleTokens;
+    }
+
+    /// <summary>
+    /// True when Expo refused what the request contains, so sending the same request again cannot help.
+    /// Credential problems, timeouts and rate limits say nothing about the content.
+    /// </summary>
+    private static bool IsRefusedForContent(HttpStatusCode? statusCode) =>
+        (int?)statusCode is >= 400 and < 500
+        && statusCode is not (HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
+            or HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests);
 
     private static ExpoPushPayload BuildPayload(string token, PushNotificationMessage message)
     {
@@ -179,9 +221,8 @@ public class PushNotificationSenderBackgroundService(
         if (!response.IsSuccessStatusCode)
         {
             var body = await response.Content.ReadAsStringAsync(ct);
-            var truncatedBody = body.Length > MaxErrorBodyLength ? body[..MaxErrorBodyLength] + "…" : body;
             throw new HttpRequestException(
-                $"Expo push API returned {response.StatusCode}: {truncatedBody}",
+                $"Expo push API returned {response.StatusCode}: {ForLog(body)}",
                 inner: null,
                 response.StatusCode);
         }
@@ -220,10 +261,15 @@ public class PushNotificationSenderBackgroundService(
         }
         catch (JsonException ex)
         {
-            var truncated = responseBody.Length > MaxErrorBodyLength ? responseBody[..MaxErrorBodyLength] + "…" : responseBody;
-            logger.LogError(ex, "Failed to parse Expo push response. Raw body: {ResponseBody}", truncated);
+            logger.LogError(ex, "Failed to parse Expo push response. Raw body: {ResponseBody}", ForLog(responseBody));
         }
         return staleTokens;
+    }
+
+    private static string ForLog(string responseBody)
+    {
+        var withoutTokens = PushTokenPattern.Replace(responseBody, "$1[…]");
+        return withoutTokens.Length > MaxErrorBodyLength ? withoutTokens[..MaxErrorBodyLength] + "…" : withoutTokens;
     }
 
     // DTOs for Expo Push API

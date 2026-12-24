@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Net;
+using System.Text.Json;
 using System.Threading.Channels;
 using Civiti.Infrastructure.Data;
 using Civiti.Infrastructure.Configuration;
@@ -54,6 +56,21 @@ public class PushNotificationSenderBackgroundServiceTests : IDisposable
         db.PushTokens.Add(pushToken);
         db.SaveChanges();
         return (user.Id, pushToken.Token);
+    }
+
+    private string AddToken(Guid userId, string name)
+    {
+        using var db = _dbFactory.CreateContext();
+        var token = $"ExponentPushToken[{name}]";
+        db.PushTokens.Add(new PushToken
+        {
+            Id = Guid.NewGuid(),
+            UserId = userId,
+            Token = token,
+            Platform = PushTokenPlatform.Ios
+        });
+        db.SaveChanges();
+        return token;
     }
 
     /// <summary>
@@ -173,6 +190,161 @@ public class PushNotificationSenderBackgroundServiceTests : IDisposable
                 It.IsAny<Func<It.IsAnyType, Exception?, string>>()),
             Times.Once);
     }
+
+    [Fact]
+    public async Task Should_Send_One_By_One_When_Tokens_Belong_To_Different_Projects()
+    {
+        var (userId, firstToken) = SeedUserWithToken();
+        var secondToken = AddToken(userId, "other-project");
+        var requests = new ConcurrentQueue<string[]>();
+        var handler = new TestHttpHandler(request =>
+        {
+            var tokens = ReadTokens(request);
+            requests.Enqueue(tokens);
+            return tokens.Length > 1 ? MixedProjectsResponse(tokens) : Json(HttpStatusCode.OK, OkExpoResponse());
+        });
+
+        await StartServiceWithMessageAsync(
+            new PushNotificationMessage(userId, "Title", "Body"), handler,
+            expectedCalls: 3);
+
+        requests.Should().HaveCount(3);
+        requests.First().Should().BeEquivalentTo(firstToken, secondToken);
+        requests.Skip(1).Select(r => r.Should().ContainSingle().Subject)
+            .Should().BeEquivalentTo(firstToken, secondToken);
+
+        using var db = _dbFactory.CreateContext();
+        db.PushTokens.Count(pt => pt.UserId == userId).Should().Be(2);
+    }
+
+    [Fact]
+    public async Task Should_Remove_Only_The_Stale_Token_When_Sending_One_By_One()
+    {
+        var (userId, validToken) = SeedUserWithToken();
+        var staleToken = AddToken(userId, "stale");
+        var handler = new TestHttpHandler(request =>
+        {
+            var tokens = ReadTokens(request);
+            if (tokens.Length > 1) return MixedProjectsResponse(tokens);
+            return Json(HttpStatusCode.OK,
+                tokens[0] == staleToken ? DeviceNotRegisteredExpoResponse() : OkExpoResponse());
+        });
+
+        await StartServiceWithMessageAsync(
+            new PushNotificationMessage(userId, "Title", "Body"), handler,
+            expectedCalls: 3);
+
+        using var db = _dbFactory.CreateContext();
+        db.PushTokens.Where(pt => pt.UserId == userId).Select(pt => pt.Token).ToList()
+            .Should().Equal(validToken);
+    }
+
+    [Fact]
+    public async Task Should_Deliver_To_Other_Tokens_When_One_Is_Refused_On_Its_Own()
+    {
+        var (userId, _) = SeedUserWithToken();
+        var refusedToken = AddToken(userId, "refused");
+        AddToken(userId, "third");
+        var delivered = new ConcurrentQueue<string>();
+        var handler = new TestHttpHandler(request =>
+        {
+            var tokens = ReadTokens(request);
+            if (tokens.Length > 1) return MixedProjectsResponse(tokens);
+            if (tokens[0] == refusedToken) return Json(HttpStatusCode.BadRequest, "{}");
+            delivered.Enqueue(tokens[0]);
+            return Json(HttpStatusCode.OK, OkExpoResponse());
+        });
+
+        var calls = await StartServiceWithMessageAsync(
+            new PushNotificationMessage(userId, "Title", "Body"), handler,
+            expectedCalls: 4);
+
+        calls.Should().Be(4);
+        delivered.Should().HaveCount(2).And.NotContain(refusedToken);
+    }
+
+    [Fact]
+    public async Task Should_Not_Resend_A_Refused_Single_Token()
+    {
+        var (userId, tokenValue) = SeedUserWithToken();
+        var handler = new TestHttpHandler(_ => Json(HttpStatusCode.BadRequest, "{}"));
+
+        var calls = await StartServiceWithMessageAsync(
+            new PushNotificationMessage(userId, "Title", "Body"), handler,
+            expectedCalls: 1);
+
+        calls.Should().Be(1);
+        using var db = _dbFactory.CreateContext();
+        db.PushTokens.Any(pt => pt.Token == tokenValue).Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.TooManyRequests)]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    public async Task Should_Retry_The_Whole_Batch_Once_When_Its_Content_Was_Not_Refused(HttpStatusCode statusCode)
+    {
+        var (userId, _) = SeedUserWithToken();
+        AddToken(userId, "second");
+        var tokensPerRequest = new ConcurrentQueue<int>();
+        var handler = new TestHttpHandler(request =>
+        {
+            tokensPerRequest.Enqueue(ReadTokens(request).Length);
+            return Json(statusCode, "{}");
+        });
+
+        await StartServiceWithMessageAsync(
+            new PushNotificationMessage(userId, "Title", "Body"), handler,
+            expectedCalls: 2);
+
+        tokensPerRequest.Should().Equal(2, 2);
+    }
+
+    [Fact]
+    public async Task Should_Not_Log_Tokens_Named_In_A_Refusal()
+    {
+        var (userId, tokenValue) = SeedUserWithToken();
+        AddToken(userId, "second-phone");
+        var handler = new TestHttpHandler(request =>
+        {
+            var tokens = ReadTokens(request);
+            return tokens.Length > 1 ? MixedProjectsResponse(tokens) : Json(HttpStatusCode.OK, OkExpoResponse());
+        });
+
+        await StartServiceWithMessageAsync(
+            new PushNotificationMessage(userId, "Title", "Body"), handler,
+            expectedCalls: 3);
+
+        var logged = string.Join('\n', _logger.Invocations
+            .Where(i => i.Method.Name == nameof(ILogger.Log))
+            .Select(i => $"{i.Arguments[2]} {i.Arguments[3]}"));
+        logged.Should().Contain("PUSH_TOO_MANY_EXPERIENCE_IDS")
+            .And.NotContain(tokenValue).And.NotContain("second-phone");
+    }
+
+    private static string[] ReadTokens(HttpRequestMessage request)
+    {
+        using var body = JsonDocument.Parse(request.Content!.ReadAsStream());
+        return body.RootElement.EnumerateArray().Select(m => m.GetProperty("to").GetString()!).ToArray();
+    }
+
+    private static HttpResponseMessage Json(HttpStatusCode statusCode, string body) =>
+        new(statusCode) { Content = new StringContent(body) };
+
+    /// <summary>Expo's answer when one request holds tokens of more than one project.</summary>
+    private static HttpResponseMessage MixedProjectsResponse(string[] tokens) =>
+        Json(HttpStatusCode.BadRequest, JsonSerializer.Serialize(new
+        {
+            errors = new[]
+            {
+                new
+                {
+                    code = "PUSH_TOO_MANY_EXPERIENCE_IDS",
+                    message = "All push notification messages in the same request must be for the same project.",
+                    details = tokens.Select((token, i) => (token, i)).ToDictionary(x => $"@owner/app-{x.i}", x => new[] { x.token })
+                }
+            }
+        }));
 
     private static string OkExpoResponse() =>
         """{"data":[{"status":"ok"}]}""";
