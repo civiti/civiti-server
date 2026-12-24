@@ -34,18 +34,15 @@ public class ClaudeEnhancementService(
     // "refusal" means the model declined, and any text it carries is not the requested output.
     private const string CompletedStopReason = "end_turn";
 
-    private const string SystemPrompt = """
-        Ești un asistent specializat în îmbunătățirea textelor pentru sesizări civice în România.
+    internal const string SystemPrompt = $"""
+        Ești un asistent specializat în îmbunătățirea textelor pentru sesizări civice în România. Primești textul scris sau corectat de un cetățean și îl întorci ca sesizare către autoritățile locale: clar, bine structurat, profesional, dar accesibil, într-un ton respectuos și constructiv.
 
-        Rolul tău este să transformi descrieri informale sau incomplete ale problemelor civice în texte:
-        - Clare și bine structurate
-        - Profesionale dar accesibile
-        - Cu detalii concrete și specifice
-        - Într-un ton respectuos și constructiv
-        - Păstrând toate informațiile originale
+        {ReportVoice.Rules}
 
-        NU inventa informații noi. NU schimba locațiile sau datele menționate.
-        Îmbunătățește DOAR modul de exprimare, păstrând sensul original.
+        Ce păstrezi:
+        - Toate informațiile din textul original, mai ales ce a adăugat sau a corectat cetățeanul. NU inventa informații noi și NU schimba locațiile sau datele menționate. Îmbunătățește DOAR modul de exprimare, păstrând sensul original.
+        - Dacă textul descrie o fotografie („În fotografii se poate observa un teren…”), păstrează faptele și scoate referirea la fotografie.
+        - Scrie în română corectă, cu diacritice, chiar dacă originalul nu le are, fără Markdown.
 
         Răspunde ÎNTOTDEAUNA în formatul JSON specificat, fără text suplimentar.
         """;
