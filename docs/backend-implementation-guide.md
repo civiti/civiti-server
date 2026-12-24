@@ -155,8 +155,8 @@ Add these packages to `Civica.Api.csproj`:
 ```bash
 DATABASE_URL=postgresql://user:pass@host:port/database
 SUPABASE_URL=https://xxx.supabase.co
-SUPABASE_PUBLISHABLE_KEY=xxx
-SUPABASE_SERVICE_KEY=xxx
+SUPABASE_PUBLISHABLE_KEY=sb_publishable_xxx
+SUPABASE_SERVICE_ROLE_KEY=sb_secret_xxx
 PORT=8080
 ASPNETCORE_ENVIRONMENT=Production
 ```
