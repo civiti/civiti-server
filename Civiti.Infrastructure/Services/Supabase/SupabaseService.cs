@@ -147,11 +147,14 @@ public class SupabaseService(ILogger<SupabaseService> logger, SupabaseConfigurat
                 return false;
             }
 
-            // Simple health check - verify Supabase URL is reachable
+            // Supabase's health endpoint answers 401 to a request without a key.
             using HttpClient httpClient = httpClientFactory.CreateClient();
             httpClient.Timeout = TimeSpan.FromSeconds(5);
 
-            using HttpResponseMessage response = await httpClient.GetAsync($"{supabaseConfig.Url}/auth/v1/health");
+            using HttpRequestMessage request = new(HttpMethod.Get, $"{supabaseConfig.Url}/auth/v1/health");
+            request.Headers.Add("apikey", supabaseConfig.PublishableKey);
+
+            using HttpResponseMessage response = await httpClient.SendAsync(request);
 
             return response.IsSuccessStatusCode;
         }

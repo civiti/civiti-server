@@ -68,10 +68,13 @@ DATABASE_URL=postgresql://user:password@host:port/database
 
 # Supabase configuration
 SUPABASE_URL=https://your-project.supabase.co
-SUPABASE_PUBLISHABLE_KEY=your-publishable-key
+SUPABASE_PUBLISHABLE_KEY=sb_publishable_your-key
+
+# Supabase secret key; see "Supabase keys" below.
+SUPABASE_SERVICE_ROLE_KEY=sb_secret_your-key   # Civiti-Server
+SUPABASE_SERVICE_KEY=sb_secret_your-key        # Civiti-Auth
 
 # Optional
-SUPABASE_SERVICE_KEY=your-service-role-key
 PORT=8080  # Railway provides this
 
 # Claude AI (Civiti-Server and Civiti-MCP). The model is fixed in code, not here:
@@ -95,6 +98,20 @@ OIDC_SIGNING_KEY=base64-encoded-pem-rsa-private-key
 OIDC_ENCRYPTION_KEY=base64-encoded-pem-rsa-private-key
 ```
 
+#### Supabase keys
+
+Supabase has two kinds of API key. The old `anon` and `service_role` keys, which start with
+`eyJ`, are switched off for this project.
+
+| Key | Starts with | Used for |
+| --- | --- | --- |
+| Publishable | `sb_publishable_` | Sign-in and the health check. Safe in clients. |
+| Secret | `sb_secret_` | Deleting a login, listing admins, re-checking users on refresh. Server only. |
+
+Civiti-Server reads the secret key from `SUPABASE_SERVICE_ROLE_KEY`. Civiti-Auth reads it from
+`SUPABASE_SERVICE_KEY` and falls back to `SUPABASE_SERVICE_ROLE_KEY`. When one service's variable
+is a Railway reference to the other's, redeploy both after changing the key.
+
 ### Local Development
 
 For local development, create a `.env` file (already in .gitignore):
@@ -105,7 +122,7 @@ DATABASE_URL=Host=localhost;Port=5433;Database=civica_dev;Username=civica;Passwo
 
 # Your Supabase project
 SUPABASE_URL=https://your-project.supabase.co
-SUPABASE_PUBLISHABLE_KEY=your-publishable-key
+SUPABASE_PUBLISHABLE_KEY=sb_publishable_your-key
 ```
 
 ## Configuration Files
@@ -271,7 +288,7 @@ Check the startup logs for configuration sources:
 
 ## Security Notes
 
-- The `SUPABASE_PUBLISHABLE_KEY` is safe for client-side use (formerly called "Anon Key")
-- The `SUPABASE_SERVICE_KEY` should never be exposed to clients
+- The `SUPABASE_PUBLISHABLE_KEY` is safe for client-side use (it replaces the old "Anon Key")
+- The Supabase secret key (`SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_SERVICE_KEY`) must never be exposed to clients
 - Database passwords are masked in logs using regex patterns
 - JWT tokens are validated but never logged in full

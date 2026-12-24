@@ -433,8 +433,9 @@ public class IssueService : IIssueService
 ```env
 DATABASE_URL=postgresql://...
 SUPABASE_URL=https://xxx.supabase.co
-SUPABASE_PUBLISHABLE_KEY=xxx
-SUPABASE_SERVICE_KEY=xxx
+SUPABASE_PUBLISHABLE_KEY=sb_publishable_xxx
+SUPABASE_SERVICE_ROLE_KEY=sb_secret_xxx  # Civiti-Server
+SUPABASE_SERVICE_KEY=sb_secret_xxx       # Civiti-Auth
 JWT_SECRET=xxx
 ```
 

@@ -55,7 +55,7 @@ POST /api/issues              ─▶ IssueService.CreateIssueAsync
 | `ADMIN_NOTIFY_MAX_RETRIES` | `3` | Retries for transient Supabase Admin API failures. |
 | `ADMIN_NOTIFY_SUPABASE_TIMEOUT_SECONDS` | `10` | Per-request timeout for Supabase Admin API calls. |
 | `ADMIN_NOTIFY_SUPABASE_PAGE_SIZE` | `200` | Page size when listing Supabase users. |
-| `SUPABASE_SERVICE_ROLE_KEY` | *(empty)* | Required for admin listing. Backend-only — never exposed to the frontend. |
+| `SUPABASE_SERVICE_ROLE_KEY` | *(empty)* | The Supabase secret key (`sb_secret_…`). Required for admin listing. Backend-only — never exposed to the frontend. |
 
 Already-existing settings consumed by this feature:
 

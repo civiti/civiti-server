@@ -302,8 +302,8 @@ public class ErrorHandlingMiddleware
 ```env
 DATABASE_URL=postgresql://postgres:password@localhost:5432/civica
 SUPABASE_URL=https://your-project.supabase.co
-SUPABASE_PUBLISHABLE_KEY=your-publishable-key
-SUPABASE_SERVICE_KEY=your-service-key
+SUPABASE_PUBLISHABLE_KEY=sb_publishable_your-key
+SUPABASE_SERVICE_ROLE_KEY=sb_secret_your-key
 ASPNETCORE_ENVIRONMENT=Production
 PORT=8080
 ```
