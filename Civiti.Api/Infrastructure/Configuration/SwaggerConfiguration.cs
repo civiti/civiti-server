@@ -270,10 +270,10 @@ public class SwaggerOperationFilter : IOperationFilter
             }
         }
 
-        // Add rate limiting information to summary. Photo drafts have limits of their own, in their description.
+        // Add rate limiting information to summary. The AI endpoints have limits of their own, in their description.
         if (operation.Tags?.Any(t => t.Name == "Issues") == true &&
             context.ApiDescription.HttpMethod == "POST" &&
-            operation.OperationId != "DraftIssueFromPhotos")
+            operation.OperationId is not ("DraftIssueFromPhotos" or "EnhanceText"))
         {
             operation.Summary += " (Rate limited: 10 requests per hour)";
         }
