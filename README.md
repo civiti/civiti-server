@@ -43,6 +43,10 @@ Serverul [MCP](https://modelcontextprotocol.io) le permite asistenților AI, pre
 - **Pentru cetățeni:** [ghidul de pe civiti.ro](https://civiti.ro/ghid) (în curs de publicare)
 - **Pentru dezvoltatori:** [referința tehnică](Civiti.Mcp/README.md), cu endpoint-urile, autentificarea, lista de tool-uri și depanarea
 
+## Căutarea adreselor
+
+Sugestiile de adrese și sectorul unui punct (`/api/places`) vin din date incluse în server: © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) (ODbL) și ANCPI (CC BY 4.0). Cum funcționează și cum se refac datele: [docs/technical/places-search.md](docs/technical/places-search.md).
+
 ## Alte repo-uri
 
 - [civiti-web](https://github.com/civiti/civiti-web) — Frontend (Angular 19)

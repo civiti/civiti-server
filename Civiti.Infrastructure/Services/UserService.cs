@@ -739,6 +739,11 @@ public class UserService(
                     .Where(pt => pt.UserId == user.Id)
                     .ExecuteDeleteAsync(cancellationToken);
 
+                // The profile row stays, so the cascade never removes the photo draft count.
+                await context.PhotoDraftUsage
+                    .Where(u => u.UserProfileId == user.Id)
+                    .ExecuteDeleteAsync(cancellationToken);
+
                 // The public activity feed keeps its own copy of the name.
                 await context.Activities
                     .Where(a => a.ActorUserId == user.Id)

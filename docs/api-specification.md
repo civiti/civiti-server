@@ -353,6 +353,33 @@ Track that user sent an email for this issue.
 }
 ```
 
+---
+
+#### POST /api/issues/draft-from-photos
+Suggest the texts and the classification of a report from 1 to 4 photos, using AI. Nothing is saved. When the AI cannot help, the answer is still 200, with empty fields and `usedFallback: true`.
+
+**Authentication**: Required
+**Method**: `POST`
+**URL**: `/api/issues/draft-from-photos`
+
+Request, response, status codes and limits: [`api/endpoints/draft-from-photos.md`](api/endpoints/draft-from-photos.md).
+
+### 🏛️ Authorities Endpoints
+
+#### GET /api/authorities/suggested
+Get at most 5 authorities to suggest for a problem in a sector, in order, each with a `preselected` flag.
+
+**Authentication**: None
+**Method**: `GET`
+**URL**: `/api/authorities/suggested`
+
+**Query Parameters** (all optional):
+- `district` (string): Sector, e.g. `Sector 3`
+- `problemType` (string): Problem type, e.g. `illegalParking`
+- `category` (string): Issue category, used when the problem type is missing
+
+Response and rules: [`api/endpoints/suggested-authorities.md`](api/endpoints/suggested-authorities.md).
+
 ### 👤 User Management Endpoints
 
 #### GET /api/user/gamification
@@ -1104,6 +1131,86 @@ Get user leaderboard.
 }
 ```
 
+### 📍 Places Endpoints
+
+Address search and sector lookup for București, on data shipped with the server. How it works, its
+limits and the licences: [technical/places-search.md](technical/places-search.md).
+
+#### GET /api/places/suggest
+Suggestions for a partly typed address, best first.
+
+**Authentication**: Required
+**Method**: `GET`
+**URL**: `/api/places/suggest`
+
+**Query Parameters**:
+- `q` (string): The text typed so far, at most 120 characters. With fewer than 2 letters or digits the list is empty.
+- `lat`, `lng` (number, optional): A position; nearer results move up, and of a house number that exists twice on a street the nearer one is taken. Give both or neither.
+- `limit` (integer, optional): 1 to 10, default 5. Values outside the range are moved to its ends.
+
+**Response 200 (Success)**:
+```json
+{
+  "items": [
+    {
+      "label": "Strada Reșița 14",
+      "secondaryText": "Sector 4",
+      "kind": "address",
+      "address": "Strada Reșița 14, București",
+      "latitude": 44.38429,
+      "longitude": 26.10154,
+      "district": "Sector 4",
+      "isExact": true
+    }
+  ],
+  "attribution": "© OpenStreetMap contributors (ODbL). Limitele sectoarelor: ANCPI (CC BY 4.0)"
+}
+```
+
+- `kind`: `address` (street and number), `street` (the position is the middle of the street) or `place` (landmark).
+- `secondaryText`: the sector, or the kind of landmark and its sector; the neighbourhood when one sector has two streets with that name. When another name of the place was typed it ends in `(alt nume: ...)` or, for a former name, `(nume vechi: ...)`.
+- `isExact`: false for a street without a number, for a number that is not in the data, whose position is an estimate, and for a number that is on the street in places more than 150 m apart.
+
+**Response 400**: `{ "error": "..." }` when `q` is too long or the position is impossible.
+**Response 401**: Not signed in.
+**Response 503**: `{ "error": "..." }` when the data could not be loaded.
+
+---
+
+#### GET /api/places/reverse
+The sector and address of a point on the map.
+
+**Authentication**: Required
+**Method**: `GET`
+**URL**: `/api/places/reverse`
+
+**Query Parameters**:
+- `lat`, `lng` (number, required)
+
+**Response 200 (Success)**:
+```json
+{
+  "inServiceArea": true,
+  "district": "Sector 1",
+  "address": "Bulevardul Dacia 71, București",
+  "street": "Bulevardul Dacia",
+  "houseNumber": "71",
+  "distanceMeters": 17,
+  "nearDistrictBorder": true,
+  "nearbyDistricts": ["Sector 2"],
+  "attribution": "© OpenStreetMap contributors (ODbL). Limitele sectoarelor: ANCPI (CC BY 4.0)"
+}
+```
+
+- Outside the six sectors `inServiceArea` is false and `district`, `address`, `street`, `houseNumber` and `distanceMeters` are null.
+- `street` and `houseNumber` are null in a park, cemetery or lake, where `address` is its name. All three are null when nothing is within 300 m.
+- `distanceMeters`: to the house number, or to the middle of the street when there is no number.
+- `nearDistrictBorder`: another sector is within about 30 m; `nearbyDistricts` lists those sectors, nearest first.
+
+**Response 400**: `{ "error": "..." }` when the position is missing or impossible.
+**Response 401**: Not signed in.
+**Response 503**: `{ "error": "..." }` when the data could not be loaded.
+
 ## 🔧 Utility Endpoints
 
 #### GET /api/health
@@ -1211,6 +1318,7 @@ All error responses follow this structure:
 - **404 Not Found**: Resource not found
 - **409 Conflict**: Resource already exists or conflict
 - **422 Unprocessable Entity**: Validation errors
+- **413 Payload Too Large**: Request body over the limit of the endpoint
 - **429 Too Many Requests**: Rate limit exceeded  
 - **500 Internal Server Error**: Server error
 
@@ -1222,6 +1330,8 @@ All error responses follow this structure:
 - `VALIDATION_ERROR`: Request validation failed
 - `PERMISSION_DENIED`: Insufficient permissions
 - `RATE_LIMIT_EXCEEDED`: Too many requests
+- `PHOTO_DRAFT_RATE_LIMITED`: Too many draft requests from photos within a minute; go on without a draft
+- `PHOTO_DRAFT_DAILY_LIMIT`: The daily number of drafts from photos is used up; go on without a draft
 - `EMAIL_ALREADY_TRACKED`: Email already tracked for this issue
 - `PROFILE_ALREADY_EXISTS`: User profile already exists
 
@@ -1237,6 +1347,7 @@ All error responses follow this structure:
 - Authenticated endpoints: 1000 requests/hour per user  
 - Admin endpoints: 10000 requests/hour per admin
 - Email tracking: 10 requests/hour per user per issue
+- Drafts from photos: 3 requests per minute and 20 drafts per day per user
 
 ### Input Validation
 - All inputs validated and sanitized

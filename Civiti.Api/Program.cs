@@ -1,6 +1,4 @@
 using System.Net;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Threading.Channels;
 using Civiti.Infrastructure.Data;
@@ -23,6 +21,7 @@ using Civiti.Infrastructure.Services.Jwks;
 using Civiti.Infrastructure.Services.McpAdmin;
 using Civiti.Infrastructure.Services.Moderation;
 using Civiti.Infrastructure.Services.NotificationOutbox;
+using Civiti.Infrastructure.Services.Places;
 using Civiti.Infrastructure.Services.Poster;
 using Civiti.Infrastructure.Services.Push;
 using Civiti.Infrastructure.Services.Supabase;
@@ -41,6 +40,7 @@ WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 // Configure Serilog
 Log.Logger = new LoggerConfiguration()
     .ReadFrom.Configuration(builder.Configuration)
+    .Filter.ByExcluding(PlacesLogFilter.HasPrivateQuery)
     .WriteTo.Console()
     .WriteTo.File("logs/civiti-.txt", rollingInterval: RollingInterval.Day)
     .CreateLogger();
@@ -50,12 +50,7 @@ builder.Host.UseSerilog();
 // Add services
 builder.Services.AddEndpointsApiExplorer();
 // Configure JSON serialization to handle enums as strings (case-insensitive)
-builder.Services.ConfigureHttpJsonOptions(options =>
-{
-    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: true));
-    options.SerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.CamelCase;
-    options.SerializerOptions.NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals;
-});
+builder.Services.ConfigureApiJson();
 
 // Configure Swagger with comprehensive documentation
 builder.Services.AddSwaggerGen(options => { options.ConfigureSwagger(builder.Configuration); });
@@ -557,6 +552,7 @@ builder.Services.AddScoped<IIssueService, IssueService>();
 builder.Services.AddScoped<IAdminService, AdminService>();
 builder.Services.AddScoped<IGamificationService, GamificationService>();
 builder.Services.AddScoped<IAuthorityService, AuthorityService>();
+builder.Services.AddPlaceSearch(); // București addresses, kept in memory
 builder.Services.AddScoped<IActivityService, ActivityService>();
 builder.Services.AddScoped<ICommentService, CommentService>();
 builder.Services.AddScoped<IContentModerationService, OpenAIModerationService>();
@@ -686,9 +682,11 @@ app.UseAuthorization();
 app.MapAuthEndpoints();
 app.MapUserEndpoints();
 app.MapIssueEndpoints();
+app.MapPhotoDraftEndpoints(); // Report drafts from photos
 app.MapAdminEndpoints();
 app.MapGamificationEndpoints();
 app.MapAuthorityEndpoints();
+app.MapPlacesEndpoints();
 app.MapUtilityEndpoints(); // Utility endpoints (categories, etc.)
 app.MapJwksEndpoints(); // JWKS management and monitoring endpoints
 app.MapDevAuthEndpoints(); // Development-only endpoints for testing

@@ -16,6 +16,7 @@ public static class ApiRoutes
         public const string ById = "/{id:guid}";
         public const string EmailSent = "/{id:guid}/email-sent";
         public const string EnhanceText = "/enhance-text";
+        public const string DraftFromPhotos = "/draft-from-photos";
         public const string PetitionBody = "/{id:guid}/petition-body";
         public const string Poster = "/{id:guid}/poster";
         public const string Vote = "/{id:guid}/vote";
@@ -65,6 +66,14 @@ public static class ApiRoutes
     {
         public const string Base = $"{ApiBase}/authorities";
         public const string ById = "/{id:guid}";
+        public const string Suggested = "/suggested";
+    }
+
+    public static class Places
+    {
+        public const string Base = $"{ApiBase}/places";
+        public const string Suggest = "/suggest";
+        public const string Reverse = "/reverse";
     }
 
     public static class Utility

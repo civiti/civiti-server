@@ -278,6 +278,7 @@ public class UserServiceTests : IDisposable
         {
             ctx.UserProfiles.Add(user);
             ctx.PushTokens.Add(new PushToken { UserId = user.Id, Token = "ExponentPushToken[test]", Platform = PushTokenPlatform.Ios });
+            ctx.PhotoDraftUsage.Add(new PhotoDraftUsage { UserProfileId = user.Id, Day = new DateOnly(2026, 12, 23), Count = 3 });
             await ctx.SaveChangesAsync();
         }
 
@@ -317,6 +318,9 @@ public class UserServiceTests : IDisposable
 
         // Push tokens removed
         (await verifyCtx.PushTokens.AnyAsync(pt => pt.UserId == user.Id)).Should().BeFalse();
+
+        // Photo draft count removed; the profile row stays, so no cascade does it
+        (await verifyCtx.PhotoDraftUsage.AnyAsync(u => u.UserProfileId == user.Id)).Should().BeFalse();
     }
 
     [Fact]

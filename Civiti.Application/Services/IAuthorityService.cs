@@ -1,4 +1,5 @@
 using Civiti.Application.Responses.Authority;
+using Civiti.Domain.Entities;
 
 namespace Civiti.Application.Services;
 
@@ -14,6 +15,18 @@ public interface IAuthorityService
         string? city = null,
         string? district = null,
         string? search = null);
+
+    /// <summary>
+    /// Get the active authorities to suggest for a problem, in the order to show them. An authority
+    /// from the rules that is missing or inactive is left out.
+    /// </summary>
+    /// <param name="district">Sector of Bucharest (e.g., "Sector 1"); anything else is treated as unknown</param>
+    /// <param name="problemType">What is wrong, when known</param>
+    /// <param name="category">Used only when there is no problem type</param>
+    Task<List<SuggestedAuthorityResponse>> GetSuggestedAuthoritiesAsync(
+        string? district,
+        IssueProblemType? problemType,
+        IssueCategory? category);
 
     /// <summary>
     /// Get authority by ID

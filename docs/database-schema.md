@@ -490,6 +490,29 @@ the creator — nothing the owner cannot change.
 and on the first edit of an already-live issue (whose pre-edit content *is* the approved content).
 The second path is why the migration carries no data backfill.
 
+### 9. Photo Draft Usage Table
+
+Counts the AI drafts from photos a user asked for on one day, for the daily limit described in
+[`docs/api/endpoints/draft-from-photos.md`](api/endpoints/draft-from-photos.md). Created by EF Core
+migration `AddPhotoDraftUsage`:
+
+```sql
+CREATE TABLE "PhotoDraftUsage" (
+    "UserProfileId" uuid PRIMARY KEY REFERENCES "UserProfiles"("Id") ON DELETE CASCADE,
+    "Day"           date NOT NULL,       -- Romanian calendar day
+    "Count"         integer NOT NULL
+);
+```
+
+**One row per user.** The first draft of a new day starts the same row again, so the table never holds old
+days and needs no clean-up.
+
+**Written by one statement** (`INSERT … ON CONFLICT … DO UPDATE … WHERE`) that adds one only while the
+user is under the limit. Nothing is read first, so parallel requests cannot pass it.
+
+**Removed when the account is deleted.** Deletion keeps an anonymised profile row, so the cascade does not
+apply there and `UserService` deletes the count itself.
+
 ## 🚀 Database Functions and Triggers
 
 ### 1. Update Timestamps Trigger
