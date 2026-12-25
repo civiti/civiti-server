@@ -250,7 +250,7 @@ The page is in English only.
 
 ### Copy ownership
 
-Engineering owns the scaffold, the string keys, and the layout. **Final copy, in particular the privacy notice, is owned by product/legal.** The notice in production is still labelled as a placeholder, and it tells users they can revoke access in their account settings, which they can't yet (see §10 and §11).
+Engineering owns the scaffold, the string keys, and the layout. **Final copy, in particular the privacy notice, is owned by product/legal.** The notice says what reaches the assistant's provider, tells users to remove the connector to stop access (see §10 and §11), and links to the privacy policy at `civiti.ro/privacy#ajutor-ai`. Keep the two in step.
 
 ## 8. Scopes
 
@@ -329,9 +329,8 @@ What a call has to pass is unchanged from the design, item by item:
 
 ## 11. Open questions
 
-1. **Revocation for users.** The consent notice promises revocation in account settings, but no such page exists in `civiti-web`, and `Civiti.Api` exposes no MCP session data for one to read.
-2. **Privacy notice.** The production text is still a placeholder awaiting product/legal review (§7).
-3. **CIMD (Client ID Metadata Documents).** It would spare admins typing the `claude-ai-admin` client id. It first needs admin scopes bound to the `/mcp/admin` resource. Civiti ignores the RFC 8707 `resource` parameter and pins every token's audience to `civiti-mcp`, and the same tools are served on `/mcp` and `/mcp/admin`. With one shared claude.ai client id, nothing would then keep admin scopes off a citizen connector. A separate decision.
+1. **Revocation for users.** No page in `civiti-web` lets users see or end their sessions, and `Civiti.Api` exposes no MCP session data for one to read. The consent notice tells them to remove the connector instead.
+2. **CIMD (Client ID Metadata Documents).** It would spare admins typing the `claude-ai-admin` client id. It first needs admin scopes bound to the `/mcp/admin` resource. Civiti ignores the RFC 8707 `resource` parameter and pins every token's audience to `civiti-mcp`, and the same tools are served on `/mcp` and `/mcp/admin`. With one shared claude.ai client id, nothing would then keep admin scopes off a citizen connector. A separate decision.
 
 ## 12. Resolved decisions (log)
 

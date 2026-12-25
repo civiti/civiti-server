@@ -24,6 +24,15 @@ public class CommentService(
     private const int PointsForComment = 5;
     private const int PointsForHelpfulVote = 2;
 
+    /// <summary>
+    /// The issues whose comments the caller may read: the same rule as
+    /// <see cref="IssueService.GetIssueByIdAsync"/>, so comments never outlive the page they are on.
+    /// </summary>
+    private IQueryable<Issue> IssuesVisibleTo(Guid? userId) =>
+        context.Issues.Where(i =>
+            i.Status == IssueStatus.Active || i.Status == IssueStatus.Resolved ||
+            (userId.HasValue && i.UserId == userId.Value));
+
     public async Task<PagedResult<CommentResponse>?> GetIssueCommentsAsync(
         Guid issueId,
         GetCommentsRequest request,
@@ -31,9 +40,8 @@ public class CommentService(
     {
         try
         {
-            // Verify issue exists
-            var issueExists = await context.Issues.AnyAsync(i => i.Id == issueId);
-            if (!issueExists)
+            var issueIsVisible = await IssuesVisibleTo(currentUserId).AnyAsync(i => i.Id == issueId);
+            if (!issueIsVisible)
             {
                 return null;
             }
@@ -120,11 +128,14 @@ public class CommentService(
     {
         try
         {
+            IQueryable<Issue> visibleIssues = IssuesVisibleTo(currentUserId);
+
             // See GetIssueCommentsAsync for why the query filters are lifted.
             IQueryable<Comment> commentQuery = context.Comments
                 .IgnoreQueryFilters()
                 .Include(c => c.User)
-                .Where(c => c.Id == commentId && !c.IsDeleted);
+                .Where(c => c.Id == commentId && !c.IsDeleted &&
+                    visibleIssues.Any(i => i.Id == c.IssueId));
 
             // Filter out comments from users blocked by the current viewer
             if (currentUserId.HasValue)
