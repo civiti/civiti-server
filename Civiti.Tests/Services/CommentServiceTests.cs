@@ -84,6 +84,37 @@ public class CommentServiceTests : IDisposable
         }
     }
 
+    [Theory]
+    [InlineData(IssueStatus.Active, true)]
+    [InlineData(IssueStatus.Resolved, true)]
+    [InlineData(IssueStatus.Submitted, false)]
+    [InlineData(IssueStatus.Rejected, false)]
+    [InlineData(IssueStatus.Cancelled, false)]
+    public async Task Comments_Should_Be_As_Visible_As_Their_Issue(IssueStatus status, bool isPublic)
+    {
+        var owner = TestDataBuilder.CreateUser();
+        var other = TestDataBuilder.CreateUser();
+        var issue = TestDataBuilder.CreateIssue(userId: owner.Id, status: status);
+        var comment = TestDataBuilder.CreateComment(issueId: issue.Id, userId: other.Id);
+        using (var ctx = _dbFactory.CreateContext())
+        {
+            ctx.UserProfiles.AddRange(owner, other);
+            ctx.Issues.Add(issue);
+            ctx.Comments.Add(comment);
+            await ctx.SaveChangesAsync();
+        }
+
+        var svc = CreateService();
+        foreach (var (viewer, canRead) in new (Guid?, bool)[] { (null, isPublic), (other.Id, isPublic), (owner.Id, true) })
+        {
+            var page = await svc.GetIssueCommentsAsync(issue.Id, new GetCommentsRequest { Page = 1, PageSize = 10 }, viewer);
+            var single = await svc.GetCommentByIdAsync(comment.Id, viewer);
+
+            (page is not null).Should().Be(canRead);
+            (single is not null).Should().Be(canRead);
+        }
+    }
+
     [Fact]
     public async Task GetIssueComments_Should_Exclude_Deleted()
     {
